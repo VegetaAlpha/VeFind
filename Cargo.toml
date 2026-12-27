@@ -1,0 +1,39 @@
+[package]
+name = "vefind"
+version = "0.1.0"
+edition = "2024"
+description = "A fast file and folder finder in the terminal"
+license = "MIT"
+readme = "README.md"
+
+[dependencies]
+anyhow = "1.0"
+arboard = { version = "3.6", default-features = false }
+crossterm = "0.29"
+ignore = "0.4"
+memchr = "2.7"
+memmap2 = "0.9"
+ratatui = "0.30"
+rayon = "1.10"
+syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy", "parsing"] }
+toml_edit = "0.23"
+unicode-normalization = "0.1"
+unicode-width = "0.2"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"

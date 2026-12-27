@@ -1,0 +1,151 @@
+# vefind
+
+A fast file and folder finder for the Windows terminal. Press a key, type part of a name,
+press Enter.
+
+| Key | Finds |
+|---|---|
+| `Ctrl+T` | a file |
+| `Ctrl+G` | a folder |
+
+Both search everywhere, and what is in the current folder comes first. They work at the PowerShell
+prompt and inside Claude / Codex. Inside vefind the same two keys switch between files and folders.
+
+## Search somewhere else
+
+Type the place before or after the words, or press `Ctrl+D` and choose it.
+
+| Typed | Searches |
+|---|---|
+| `.\ main` | only the current folder and everything below it |
+| `m: rocket` | only drive M |
+| `Backspace` in the empty box | everywhere again |
+
+"Everywhere" is the list `roots` in the config: your home folder and `C:\projects`. When the current
+folder is on a drive that is not in the list (a network drive such as `M:`), it means that drive.
+
+## What you can do with a result
+
+| You want to | Key |
+|---|---|
+| go to the folder, or put the file path on the command line | `Enter` |
+| put the path on the command line, also for a folder | `Ctrl+Y` |
+| open it: a folder in Explorer, a text file in the editor, a picture or PDF in its own app | `Ctrl+O` |
+| look inside the folder / go up one folder / back to the list | `→` / `←` / `Ctrl+R` |
+| pick several, then do any of this with all of them | `Tab` |
+
+Everything else is in the menu. Press `Ctrl+X`, then one letter:
+
+| Letter | Does |
+|---|---|
+| `E` | open the file or folder in the editor (VS Code) |
+| `L` | show where it is in Explorer |
+| `C` | copy the path |
+| `H` | also find hidden and git-ignored names |
+| `V` | hide or show the preview |
+| `U` | unselect everything |
+| `R` | read the disk again |
+| `K` | change keys |
+
+The mouse works too: click, double click = Enter, wheel, the tabs, the places and the hints at the bottom.
+Programs (`.exe`, `.msi`, `.lnk`…) are never started, only shown in Explorer.
+
+If something is already typed at the prompt (`code `), Enter adds the path instead of leaving the folder.
+
+## What to type
+
+| Typed | Finds |
+|---|---|
+| `rocket tower` | `rocket-tower`, `RocketTower`, `web_rocket_tower`: space, `-`, `_` and capitals are the same |
+| `wrt` | `web-rocket-tower`, from the first letters |
+| `rocketower` | `rocket-tower`, a letter is missing |
+| `demo assets` | `assets` somewhere inside a folder with `demo` in its name |
+| `demo\assets` | the same, but `demo` must be a folder above |
+| `main .ts` | files with `main` in the name that end in `.ts` |
+| `bao cao` | `Báo cáo.docx`: accents don't matter |
+
+The order of the folders:
+
+1. The name is exactly what was typed, wherever it is.
+2. The name contains it at the start of a word, then in the middle of a word.
+3. A part is in the name and the rest in a folder above.
+4. The letters are in the name in this order.
+5. Folders that are only inside a matching folder.
+
+When two match equally well, the one in the current folder comes first, then what you pick often, then
+the one fewer folders deep. For files, everything that matches well in the current folder comes before
+the rest.
+
+## Install
+
+Needs [Rust](https://rustup.rs).
+
+```powershell
+git clone https://github.com/VegetaAlpha/VeFind.git
+cd VeFind
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+It builds vefind, puts it in `%LOCALAPPDATA%\Programs\vefind` and writes the files in `%APPDATA%\vefind`.
+Then add this line to your PowerShell profile:
+
+```powershell
+. "$env:APPDATA\vefind\vefind.ps1"
+```
+
+VS Code keeps `Ctrl+G` for itself in its terminal. To let it through, add this to its `settings.json`:
+
+```json
+"terminal.integrated.commandsToSkipShell": ["-workbench.action.terminal.goToRecentDirectory"]
+```
+
+### Inside Claude / Codex
+
+This needs [AutoHotkey](https://www.autohotkey.com) and Windows Terminal. AutoHotkey sends a hidden key to
+Windows Terminal, which opens a small pane with vefind. vefind copies `@path` and AutoHotkey pastes it.
+
+| Hidden key | Command in Windows Terminal's `settings.json` |
+|---|---|
+| `ctrl+alt+shift+t` | `vefind.exe files --claude` |
+| `ctrl+shift+g` | `vefind.exe folders --claude` |
+
+`vefind.ahk` only holds the keys. Your own AutoHotkey script loads it with
+`#Include *i %A_AppData%\vefind\vefind.ahk` and has the two functions it calls: `InAI()` says whether Claude or
+Codex is in front, `OpenPicker(key)` sends the hidden key and pastes the answer.
+
+## Change a key
+
+Press `Ctrl+X`, then `K`, choose a line, press Enter, press the new key. It works at once in PowerShell, and
+after about two seconds inside Claude / Codex. `Del` gives the default key back.
+
+Everything else is in `%APPDATA%\vefind\config.toml`: the folders to search, names to leave out, the editor.
+`vefind.ps1` and `vefind.ahk` are written again when a key changes, so don't edit them.
+
+## How it is fast
+
+1. **The list is kept on disk, ready to use.** vefind maps the file into memory instead of reading it, so
+   opening takes a few milliseconds and a few MB, also for millions of names.
+2. **A second process brings the list up to date**, and goes on when vefind is closed. It asks each folder
+   for its date and only reads the folders that changed. Once a day it reads all of them.
+3. **Names are ready to compare.** They are stored in lower case without accents and separators, next to
+   a 64-bit mask of their letters. A name without the typed letters is skipped after comparing one number.
+4. **Only the best thousand results are put in order.** The number on the right still counts all of them.
+5. **No other program is started** for the preview or for moving around.
+
+`vefind bench` shows the numbers on your computer.
+
+## The code
+
+| File | Does |
+|---|---|
+| `scan.rs`, `rules.rs` | read the disk; what to leave out |
+| `index.rs`, `column.rs`, `fold.rs` | the list of names and its file; the form names are compared in |
+| `lists.rs` | which list to use, and the process that brings it up to date |
+| `search.rs` | finds and orders the results |
+| `app.rs`, `ui.rs` | what each key does; draws the screen |
+| `preview.rs`, `highlight.rs` | the right side |
+| `keys.rs`, `config.rs`, `recent.rs` | keys; `config.toml`; what was picked before |
+| `shell.rs`, `session.rs`, `sys.rs` | PowerShell and AutoHotkey files; the folder of a Claude session; Windows |
+
+`cargo test` runs the tests. `vefind files --snapshot 120x30 --keys "main<down>"` prints one frame
+without a terminal.
