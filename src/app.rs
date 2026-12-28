@@ -16,7 +16,7 @@ use crate::keys::{ACTIONS, Action, Before, Chord};
 use crate::lists::{self, Which};
 use crate::preview::{self, Preview};
 use crate::scan::Source;
-use crate::search::{Found, Kind, Lists, Query, Scope, search};
+use crate::search::{Fit, Found, Kind, Lists, Query, Scope, search};
 use crate::sys::{self, Drive};
 use crate::{recent, shell};
 
@@ -56,14 +56,13 @@ pub struct KeysPage {
 pub enum Page {
     Keys(KeysPage),
     Menu,
-    /// The selected row, see `App::place_of`.
-    Places(usize),
 }
 
 #[derive(Clone, Copy)]
 pub enum Click {
     Do(Action),
     KeyRow(usize),
+    /// Its number in `App::places`.
     Place(usize),
 }
 
@@ -89,7 +88,8 @@ pub struct App {
     pub show_all: bool,
     pub input: String,
     pub query: Query,
-    pub lists: Lists,
+    /// Nothing here has the name, but this drive does: its letter.
+    pub found_on: Option<char>,
     pub loading: bool,
     pub found: Found,
     pub sel: usize,
@@ -107,6 +107,9 @@ pub struct App {
     pub clicks: Vec<(Rect, Click)>,
     target: Target,
     source: Option<Source>,
+    lists: Lists,
+    /// The saved lists of the other drives, opened when they are needed.
+    other_drives: Option<Vec<(char, Lists)>>,
     /// The list of the current folder is still being read.
     here_loading: bool,
     picked: Vec<(String, u16)>,
@@ -150,7 +153,7 @@ impl App {
             show_all: false,
             input: String::new(),
             query: Query::new(""),
-            lists: Lists::default(),
+            found_on: None,
             loading: false,
             found: Found::default(),
             sel: 0,
@@ -167,6 +170,8 @@ impl App {
             clicks: vec![],
             target,
             source: None,
+            lists: Lists::default(),
+            other_drives: None,
             here_loading: false,
             picked: recent::scores(),
             select_next: None,
@@ -208,6 +213,7 @@ impl App {
             return self.search(None);
         }
         self.source = Some(source.clone());
+        self.other_drives = None;
         let on_chosen_drive = matches!(self.place, Place::Drive(_));
         let own = if self.inside.is_some() || on_chosen_drive { None } else { lists::on_their_own(&self.here, &source) };
         self.here_loading = own.is_some();
@@ -227,17 +233,64 @@ impl App {
         self.search(keep);
     }
 
+    /// The list that `found` is about.
+    pub fn lists(&self) -> &Lists {
+        let other = self.found_on.and_then(|c| self.other_drives.as_ref()?.iter().find(|d| d.0 == c));
+        other.map_or(&self.lists, |d| &d.1)
+    }
+
     fn search(&mut self, keep: Option<String>) {
         self.stale = false;
         let keep = self.select_next.clone().or(keep);
         self.query = Query::new(&self.input);
         let only_here = self.place == Place::OnlyHere && self.inside.is_none();
-        self.found = search(&self.lists, &Scope { kind: self.kind(), roots: self.inside.is_none(), only_here }, &self.query);
-        self.sel = keep.and_then(|p| self.found.hits.iter().position(|h| self.lists.path(h.item).eq_ignore_ascii_case(&p))).unwrap_or(0);
+        let scope = Scope { kind: self.kind(), roots: self.inside.is_none(), only_here };
+        self.found = search(&self.lists, &scope, &self.query);
+        self.found_on = None;
+        if self.place == Place::Everywhere && self.inside.is_none() && self.found.fit() >= Fit::Scattered {
+            self.search_other_drives(&scope);
+        }
+        self.sel = keep.and_then(|p| self.found.hits.iter().position(|h| self.lists().path(h.item).eq_ignore_ascii_case(&p))).unwrap_or(0);
         if self.sel > 0 {
             self.select_next = None;
         }
         self.top = self.top.min(self.sel);
+    }
+
+    /// Only looks at lists that were saved before: reading a drive can take minutes.
+    /// What was often picked is left out, looking that up is most of the work.
+    fn search_other_drives(&mut self, scope: &Scope) {
+        if self.query.is_empty() {
+            return;
+        }
+        let drives = self.other_drives.take().unwrap_or_else(|| self.open_other_drives());
+        for (letter, lists) in &drives {
+            let found = search(lists, scope, &self.query);
+            if found.fit() == Fit::Name {
+                self.found = found;
+                self.found_on = Some(*letter);
+                break;
+            }
+        }
+        self.other_drives = Some(drives);
+    }
+
+    /// ` here, or on C: M:` after the other drives did not have the name either.
+    pub fn also_searched(&self) -> String {
+        let drives = self.other_drives.as_ref().filter(|d| !d.is_empty() && self.place == Place::Everywhere && self.inside.is_none());
+        let letters = |d: &Vec<(char, Lists)>| d.iter().map(|d| format!(" {}:", d.0)).collect::<String>();
+        drives.map_or(String::new(), |d| format!(" here, or on{}", letters(d)))
+    }
+
+    fn open_other_drives(&self) -> Vec<(char, Lists)> {
+        let open = |d: &Drive| {
+            let source = lists::everywhere(&self.cfg, Some(&d.path), self.show_all);
+            let (index, _) = lists::saved(&source, &self.cfg.skip).filter(|_| self.source.as_ref() != Some(&source))?;
+            let mut lists = Lists::default();
+            lists.set_all(Arc::new(index), &[], &[]);
+            Some((d.letter, lists))
+        };
+        self.drives.iter().filter_map(open).collect()
     }
 
     pub fn selected_item(&self) -> Option<Item> {
@@ -245,7 +298,7 @@ impl App {
     }
 
     pub fn selected(&self) -> Option<String> {
-        self.selected_item().map(|i| self.lists.path(i))
+        self.selected_item().map(|i| self.lists().path(i))
     }
 
     fn picked_paths(&self) -> Vec<String> {
@@ -353,7 +406,6 @@ impl App {
         match self.page {
             Some(Page::Keys(_)) => return self.press_keys_page(chord),
             Some(Page::Menu) => return self.press_menu(chord),
-            Some(Page::Places(sel)) => return self.press_places(chord, sel),
             None => {}
         }
         self.toast.clear();
@@ -403,17 +455,27 @@ impl App {
         self.drives.iter().find(|d| d.letter.eq_ignore_ascii_case(&letter)).map(|d| Place::Drive(d.path.clone()))
     }
 
-    /// Everywhere, only here, then every drive.
-    pub fn place_of(&self, row: usize) -> Place {
-        match row {
-            0 => Place::Everywhere,
-            1 => Place::OnlyHere,
-            _ => Place::Drive(self.drives[row - 2].path.clone()),
+    /// In the order of the Tab key.
+    pub fn places(&self) -> Vec<Place> {
+        let drives = self.drives.iter().map(|d| Place::Drive(d.path.clone()));
+        [Place::Everywhere, Place::OnlyHere].into_iter().chain(drives).collect()
+    }
+
+    /// `C:` for a drive, else a short name.
+    pub fn place_name(&self, place: &Place) -> String {
+        match place {
+            Place::Everywhere => "everywhere".into(),
+            Place::OnlyHere => "only here".into(),
+            Place::Drive(path) => path.to_string_lossy().trim_end_matches('\\').to_string(),
         }
     }
 
-    pub fn places(&self) -> usize {
-        self.drives.len() + 2
+    /// The place after this one, or before it; the words stay.
+    fn next_place(&mut self, back: bool) {
+        let places = self.places();
+        let now = places.iter().position(|p| *p == self.place).unwrap_or(0);
+        let step = if back { places.len() - 1 } else { 1 };
+        self.go_to(places[(now + step) % places.len()].clone());
     }
 
     fn go_to(&mut self, place: Place) {
@@ -443,23 +505,6 @@ impl App {
         }
     }
 
-    fn press_places(&mut self, chord: Chord, sel: usize) {
-        match chord.code {
-            _ if self.cfg.action(chord) == Some(Action::Place) => self.go_to(Place::Everywhere),
-            KeyCode::Esc => self.page = None,
-            KeyCode::Enter => self.go_to(self.place_of(sel)),
-            KeyCode::Up => self.page = Some(Page::Places(sel.saturating_sub(1))),
-            KeyCode::Down => self.page = Some(Page::Places((sel + 1).min(self.places() - 1))),
-            KeyCode::Char('.') => self.go_to(Place::OnlyHere),
-            KeyCode::Char(c) => {
-                if let Some(place) = self.drive(c) {
-                    self.go_to(place);
-                }
-            }
-            _ => {}
-        }
-    }
-
     fn move_to(&mut self, i: usize) {
         self.sel = i.min(self.found.hits.len().saturating_sub(1));
     }
@@ -477,7 +522,8 @@ impl App {
             Action::Files => self.show(true),
             Action::Folders => self.show(false),
             Action::Quit => self.outcome = Some(Outcome::Nothing),
-            Action::Place => self.page = Some(Page::Places((0..self.places()).position(|row| self.place_of(row) == self.place).unwrap_or(0))),
+            Action::Place => self.next_place(false),
+            Action::PlaceBefore => self.next_place(true),
             Action::Menu => self.page = Some(Page::Menu),
             Action::Accept => self.accept(false),
             Action::Insert => self.accept(true),
@@ -495,7 +541,7 @@ impl App {
             }
             Action::Into => {
                 if let Some(i) = self.selected_item().filter(|i| !i.is_file()) {
-                    self.look_inside(PathBuf::from(self.lists.path(i)), None);
+                    self.look_inside(PathBuf::from(self.lists().path(i)), None);
                 }
             }
             Action::Back => {
@@ -513,15 +559,12 @@ impl App {
                 self.load(false);
             }
             Action::Mark => {
-                if let Some(p) = self.selected() {
-                    match self.marks.iter().position(|m| *m == p) {
-                        Some(i) => {
-                            self.marks.remove(i);
-                        }
-                        None => self.marks.push(p),
-                    }
-                    self.move_to(self.sel + 1);
-                }
+                self.mark();
+                self.move_to(self.sel + 1);
+            }
+            Action::MarkUp => {
+                self.mark();
+                self.move_to(self.sel.saturating_sub(1));
             }
             Action::ClearMarks => self.marks.clear(),
             Action::ShowAll => {
@@ -546,6 +589,17 @@ impl App {
             Action::PageDown => self.move_to(self.sel + self.page()),
             Action::PreviewUp => self.preview_top = self.preview_top.saturating_sub(5),
             Action::PreviewDown => self.scroll_preview(5),
+        }
+    }
+
+    /// Selects the row, or takes it out again.
+    fn mark(&mut self) {
+        let Some(path) = self.selected() else { return };
+        match self.marks.iter().position(|m| *m == path) {
+            Some(i) => {
+                self.marks.remove(i);
+            }
+            None => self.marks.push(path),
         }
     }
 
@@ -651,8 +705,8 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) => match clicked {
                 Some(Click::Do(a)) => self.act(a),
                 Some(Click::KeyRow(i)) => self.page = Some(Page::Keys(KeysPage { sel: i, capture: Capture::Waiting })),
-                Some(Click::Place(row)) => self.go_to(self.place_of(row)),
-                None if matches!(self.page, Some(Page::Menu | Page::Places(_))) => self.page = None,
+                Some(Click::Place(i)) => self.go_to(self.places()[i].clone()),
+                None if matches!(self.page, Some(Page::Menu)) => self.page = None,
                 None if self.page.is_none() && on(self.list_area) => {
                     let row = self.top + usize::from(m.row - self.list_area.y);
                     if row >= self.found.hits.len() {
@@ -710,6 +764,7 @@ pub fn where_label(app: &App) -> String {
     let roots = app.source.as_ref().map(|s| list(&s.roots)).unwrap_or_default();
     match (&app.inside, &app.place) {
         (Some(d), _) => sys::short(&d.to_string_lossy()),
+        _ if app.found_on.is_some() => format!("not in {roots}, but on {}:", app.found_on.unwrap_or_default()),
         (_, Place::OnlyHere) => list(&app.here),
         (_, Place::Everywhere) if !app.here.is_empty() => format!("here first, then {roots}"),
         _ => roots,
@@ -729,8 +784,12 @@ mod tests {
     use super::*;
     use crate::index::tests::index_of;
 
+    fn small_folder() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
+    }
+
     fn app() -> App {
-        let mut app = App::new(Config::load(), false, vec![std::env::temp_dir()], Target::Shell { insert: false });
+        let mut app = App::new(Config::load(), false, vec![small_folder()], Target::Shell { insert: false });
         app.job.fetch_add(1, SeqCst);
         app.picked.clear();
         app
@@ -753,8 +812,8 @@ mod tests {
     #[test]
     fn a_place_can_be_typed_before_or_after_the_words() {
         let mut app = app();
-        let drive = Place::Drive(std::env::temp_dir());
-        app.drives = vec![Drive { path: std::env::temp_dir(), letter: 'M', what: "" }];
+        let drive = Place::Drive(small_folder());
+        app.drives = vec![Drive { path: small_folder(), letter: 'M' }];
         let press = |app: &mut App, keys: &str| keys.chars().for_each(|c| app.press(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)));
         press(&mut app, "x m:");
         assert_eq!((app.input.as_str(), &app.place), ("x ", &drive));
@@ -766,6 +825,55 @@ mod tests {
         press(&mut app, ".\\main.ts a\\b q:");
         assert_eq!((app.input.as_str(), &app.place), ("main.ts a\\b q:", &Place::OnlyHere));
         assert!(app.toast.contains("no drive Q"));
+    }
+
+    #[test]
+    fn tab_goes_through_the_places_and_keeps_the_words() {
+        let mut app = app();
+        let drive = Place::Drive(small_folder());
+        app.drives = vec![Drive { path: small_folder(), letter: 'M' }];
+        app.ask("rocket".into());
+        let mut press = |key: &str| {
+            let chord = Chord::parse(key).unwrap();
+            app.press(KeyEvent::new(chord.code, chord.mods));
+            (app.place.clone(), app.input.clone())
+        };
+        let at = |place: &Place| (place.clone(), "rocket".to_string());
+        assert_eq!(["tab", "tab", "tab"].map(&mut press), [at(&Place::OnlyHere), at(&drive), at(&Place::Everywhere)]);
+        assert_eq!(["shift-tab", "shift-tab"].map(&mut press), [at(&drive), at(&Place::OnlyHere)]);
+    }
+
+    #[test]
+    fn another_drive_only_helps_when_no_name_here_matches() {
+        let mut app = app();
+        let mut drive = Lists::default();
+        drive.set_all(Arc::new(index_of("M:\\", &["art\\rocket-tower\\", "art\\sky-map\\"])), &[], &[]);
+        app.set_list(Which::All, Arc::new(index_of("C:\\", &["rocket\\", "s-k-y-m\\"])));
+        app.other_drives = Some(vec![('M', drive)]);
+        let mut ask = |words: &str| {
+            app.ask(words.into());
+            app.search(None);
+            (app.selected().unwrap_or_default(), app.found_on)
+        };
+        assert_eq!(ask("rocket"), ("C:\\rocket".into(), None));
+        assert_eq!(ask("rocket tower"), ("M:\\art\\rocket-tower".into(), Some('M')));
+        assert_eq!(ask("skym"), ("C:\\s-k-y-m".into(), None), "first letters are a good match too");
+        assert_eq!(ask("nowhere"), (String::new(), None));
+        app.go_to(Place::OnlyHere);
+        assert_eq!(app.found_on, None);
+    }
+
+    #[test]
+    fn shift_and_an_arrow_select_rows() {
+        let mut app = app();
+        app.set_list(Which::All, Arc::new(index_of("C:\\", &["a\\", "b\\", "c\\"])));
+        app.act(Action::Down);
+        app.act(Action::Mark);
+        app.act(Action::Mark);
+        assert_eq!((app.marks.clone(), app.sel), (vec!["C:\\a".to_string(), "C:\\b".into()], 3));
+        app.act(Action::Up);
+        app.act(Action::MarkUp);
+        assert_eq!((app.marks.clone(), app.sel), (vec!["C:\\a".to_string()], 1));
     }
 
     #[test]

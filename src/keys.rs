@@ -7,6 +7,7 @@ pub enum Action {
     Files,
     Folders,
     Place,
+    PlaceBefore,
     Menu,
     Accept,
     Insert,
@@ -18,6 +19,7 @@ pub enum Action {
     Back,
     Start,
     Mark,
+    MarkUp,
     ClearMarks,
     ShowAll,
     Preview,
@@ -35,10 +37,11 @@ pub enum Action {
 }
 
 /// Action, name in the config, default key (empty = none), what it does.
-pub const ACTIONS: [(Action, &str, &str, &str); 28] = [
+pub const ACTIONS: [(Action, &str, &str, &str); 30] = [
     (Action::Files, "files", "ctrl-t", "Find a file"),
     (Action::Folders, "folders", "ctrl-g", "Find a folder"),
-    (Action::Place, "place", "ctrl-d", "Where to search: a drive, or only here"),
+    (Action::Place, "place", "tab", "Search the next place: only here, then each drive"),
+    (Action::PlaceBefore, "place-before", "shift-tab", "Search the place before"),
     (Action::Menu, "menu", "ctrl-x", "More: then one letter"),
     (Action::Accept, "accept", "enter", "Go to the folder / put the file path on the command line"),
     (Action::Insert, "insert", "ctrl-y", "Always put the path on the command line"),
@@ -46,7 +49,8 @@ pub const ACTIONS: [(Action, &str, &str, &str); 28] = [
     (Action::Into, "into", "right", "Look inside the folder"),
     (Action::Back, "back", "left", "Up to the parent folder"),
     (Action::Start, "start", "ctrl-r", "Back to the full list"),
-    (Action::Mark, "mark", "tab", "Select several"),
+    (Action::Mark, "mark", "shift-down", "Select this row and go down"),
+    (Action::MarkUp, "mark-up", "shift-up", "Select this row and go up"),
     (Action::Edit, "edit", "menu e", "Open in the editor"),
     (Action::Reveal, "reveal", "menu l", "Show in Explorer"),
     (Action::Copy, "copy", "menu c", "Copy the path"),
@@ -61,8 +65,8 @@ pub const ACTIONS: [(Action, &str, &str, &str); 28] = [
     (Action::Down, "down", "down", "Move down"),
     (Action::PageUp, "page-up", "pageup", "One page up"),
     (Action::PageDown, "page-down", "pagedown", "One page down"),
-    (Action::PreviewUp, "preview-up", "shift-up", "Scroll the preview up"),
-    (Action::PreviewDown, "preview-down", "shift-down", "Scroll the preview down"),
+    (Action::PreviewUp, "preview-up", "shift-pageup", "Scroll the preview up"),
+    (Action::PreviewDown, "preview-down", "shift-pagedown", "Scroll the preview down"),
     (Action::Quit, "quit", "esc", "Close"),
 ];
 

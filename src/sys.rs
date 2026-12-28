@@ -60,22 +60,11 @@ fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
 pub struct Drive {
     pub path: PathBuf,
     pub letter: char,
-    pub what: &'static str,
 }
 
 pub fn drives() -> Vec<Drive> {
     let there = unsafe { GetLogicalDrives() };
-    let one = |letter: char| {
-        let path = PathBuf::from(format!("{letter}:\\"));
-        let what = match drive_type(&path) {
-            2 => "removable",
-            3 => "this computer",
-            4 => "network",
-            5 => "disc",
-            _ => "",
-        };
-        Drive { path, letter, what }
-    };
+    let one = |letter: char| Drive { path: PathBuf::from(format!("{letter}:\\")), letter };
     ('A'..='Z').enumerate().filter(|(i, _)| there >> i & 1 == 1).map(|(_, c)| one(c)).collect()
 }
 

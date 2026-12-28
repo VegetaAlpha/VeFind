@@ -127,7 +127,7 @@ fn find(cfg: Config, args: &Args, here: PathBuf) -> Result<()> {
     app.settle();
     let mut out = std::io::stdout().lock();
     for h in app.found.hits.iter().take(20) {
-        writeln!(out, "{}", app.lists.path(h.item))?;
+        writeln!(out, "{}", app.lists().path(h.item))?;
     }
     Ok(())
 }

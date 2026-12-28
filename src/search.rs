@@ -1,7 +1,7 @@
 //! Finds and orders entries for what was typed.
 //!
-//! An entry whose own name matches always comes before one that only sits inside a matching folder.
-//! Then: exact name, start of a word, middle of a word, name + parent, letters in order.
+//! Only names that match are found, not everything inside a matching folder; `rocket\` finds that.
+//! The order: exact name, start of a word, middle of a word, name + parent, letters in order.
 //! Within one group: the current folder, then often used, then fewer folders deep, then shorter names.
 //! Files turn that around: every file of the current folder that matches well comes first.
 
@@ -29,7 +29,6 @@ const WORD: u64 = 1;
 const INSIDE: u64 = 2;
 const WITH_PARENT: u64 = 3;
 const LETTERS: u64 = 4;
-const CHILD: u64 = 5;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -143,6 +142,8 @@ pub struct Query {
     above: Vec<Term>,
     /// `.ts`: the name must end with it.
     ext: Option<Vec<u8>>,
+    /// Ends with a `\`: also what is only inside a folder with these words.
+    inside: bool,
     /// All words together, so `rocket tower` finds `rocket-tower` and `RocketTower`.
     joined: Term,
 }
@@ -167,7 +168,7 @@ impl Query {
         words.truncate(16);
         above.truncate(16);
         let joined = Term::new(words.iter().flat_map(|w| w.flat.iter().copied()).collect());
-        Query { words, above, ext, joined }
+        Query { words, above, ext, inside: text.trim_end().ends_with(['\\', '/']), joined }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -233,7 +234,7 @@ impl Query {
         }
         let parents_ok = above >> 16 == self.all_bits() >> 16;
         if self.words.is_empty() {
-            return parents_ok.then(|| Rank::new(if self.ext.is_some() { WORD } else { CHILD }, 0, name.flat.len()));
+            return parents_ok.then(|| Rank::new(WORD, 0, name.flat.len()));
         }
         if !parents_ok {
             return None;
@@ -262,8 +263,8 @@ impl Query {
             let fit = if whole { 0 } else if at_word { 1 } else { 2 };
             return Some(Rank::new(WITH_PARENT, fit, name.flat.len() - len.min(name.flat.len())));
         }
-        if above & all == all {
-            return Some(Rank::new(CHILD, 0, name.flat.len()));
+        if self.inside && above & all == all {
+            return Some(Rank::new(WITH_PARENT, 3, name.flat.len()));
         }
         if self.joined.mask & !name.mask != 0 {
             return None;
@@ -374,6 +375,26 @@ pub struct Found {
     pub total: usize,
 }
 
+/// How well the best result matches.
+#[derive(Clone, Copy, PartialEq, PartialOrd, Debug)]
+pub enum Fit {
+    Name,
+    FirstLetters,
+    Scattered,
+    Nothing,
+}
+
+impl Found {
+    pub fn fit(&self) -> Fit {
+        match self.hits.first().map(|h| (h.key >> 60 & 7, h.key >> 58 & 3)) {
+            None => Fit::Nothing,
+            Some((LETTERS, 0)) => Fit::FirstLetters,
+            Some((LETTERS, _)) => Fit::Scattered,
+            Some(_) => Fit::Name,
+        }
+    }
+}
+
 pub struct Scope {
     pub kind: Kind,
     /// The searched folders themselves can be picked too.
@@ -455,7 +476,8 @@ pub fn search(lists: &Lists, scope: &Scope, q: &Query) -> Found {
 fn search_part(part: &Part, is_here: bool, skip_here: bool, scope: &Scope, q: &Query) -> Best {
     let ix = &*part.index;
     let blank = q.is_empty();
-    let bits = match (blank, is_here, scope.roots) {
+    // One word is in the name itself: the folders above only matter for more.
+    let bits = match (q.words.len() < 2 && q.above.is_empty(), is_here, scope.roots) {
         (true, ..) => vec![],
         (_, true, _) => q.bits_of_dirs(ix, |path| q.bits_in_path(path)),
         (_, _, true) => q.bits_of_dirs(ix, |path| q.bits_in_root(path)),
@@ -603,9 +625,25 @@ mod tests {
     fn same_name_comes_first_wherever_it_is() {
         let got = ask(&folders(), Kind::Folders, "rocketower");
         assert_eq!(got[..3], ["rocketower", "ddd\\rocketower", "xyz\\deep\\deeper\\rocketower"]);
-        let first_child = got.iter().position(|p| p.ends_with("abc")).unwrap();
-        let last_name = got.iter().rposition(|p| p.rsplit('\\').next().unwrap().contains("rocket")).unwrap();
-        assert!(last_name < first_child, "{got:?}");
+    }
+
+    #[test]
+    fn what_is_inside_needs_a_backslash() {
+        let ix = folders();
+        assert_eq!(ask(&ix, Kind::Folders, "skytower"), ["other\\skytower"]);
+        assert!(ask(&ix, Kind::Folders, "rocketower").iter().all(|p| p.rsplit('\\').next().unwrap().contains("rocket")));
+        assert_eq!(ask(&ix, Kind::Folders, "ddd\\"), ["ddd\\rocketower", "ddd\\rocketower\\assets"]);
+        assert_eq!(ask(&ix, Kind::Folders, "mini rocket tower\\"), ["mini\\mini-rocket-tower\\src"]);
+        assert_eq!(ask(&ix, Kind::Folders, "docs web\\")[0], "demo\\web-rocket-tower\\docs");
+    }
+
+    #[test]
+    fn tells_how_well_the_best_one_matches() {
+        let mut lists = Lists::default();
+        lists.set_all(Arc::new(folders()), &[], &[]);
+        let fit = |q: &str| search(&lists, &Scope { kind: Kind::Folders, roots: false, only_here: false }, &Query::new(q)).fit();
+        let got = ["", "tower", "demo assets", "wrt", "rocktower", "zzz"].map(fit);
+        assert_eq!(got, [Fit::Name, Fit::Name, Fit::Name, Fit::FirstLetters, Fit::Scattered, Fit::Nothing]);
     }
 
     #[test]
@@ -642,13 +680,13 @@ mod tests {
             lists.set_all(Arc::new(ix.clone()), &[], &[]);
             search(&lists, &Scope { kind: Kind::Folders, roots: true, only_here: false }, &Query::new(q)).total
         };
-        assert_eq!((total("s"), total("user"), total("me"), total("me\\src"), total("C:\\Users\\me\\docs")), (2, 0, 3, 1, 1));
+        assert_eq!((total("s"), total("user"), total("me"), total("me\\src"), total("C:\\Users\\me\\docs")), (2, 0, 1, 1, 1));
     }
 
     #[test]
     fn files_by_name_stem_and_extension() {
         let ix = index_of("C:\\", &["src\\main.rs", "src\\domain.rs", "src\\main_menu.ts", "docs\\main\\readme.md", "Báo cáo.docx", "cursors.txt"]);
-        assert_eq!(ask(&ix, Kind::Files, "main"), ["src\\main.rs", "src\\main_menu.ts", "src\\domain.rs", "docs\\main\\readme.md"]);
+        assert_eq!(ask(&ix, Kind::Files, "main"), ["src\\main.rs", "src\\main_menu.ts", "src\\domain.rs"]);
         assert_eq!(ask(&ix, Kind::Files, ".rs"), ["src\\main.rs", "src\\domain.rs"]);
         assert_eq!(ask(&ix, Kind::Files, "main .ts"), ["src\\main_menu.ts"]);
         assert_eq!(ask(&ix, Kind::Files, "main.rs")[0], "src\\main.rs");
@@ -683,7 +721,7 @@ mod tests {
         let files = ["web\\old\\main.ts", "web\\src\\main.ts", "web\\src\\remains.ts", "main.ts", "tool\\main.rs"];
         assert_eq!(answers(&same, Kind::Files, "main", false), files);
         assert_eq!(answers(&same, Kind::Files, "main", true), files[..3]);
-        assert_eq!(answers(&same, Kind::Folders, "assets", false), ["web\\assets", "assets", "web\\assets\\icons"]);
+        assert_eq!(answers(&same, Kind::Folders, "assets", false), ["web\\assets", "assets"]);
         assert_eq!(answers(&same, Kind::Folders, "web assets", false)[0], "web\\assets");
     }
 

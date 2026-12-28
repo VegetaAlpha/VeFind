@@ -13,13 +13,19 @@ prompt and inside Claude / Codex. Inside vefind the same two keys switch between
 
 ## Search somewhere else
 
-Type the place before or after the words, or press `Ctrl+D` and choose it.
+The places are at the top right: `everywhere`, `only here`, then every drive. What you typed stays when
+you change the place.
 
-| Typed | Searches |
+| Press or type | Searches |
 |---|---|
-| `.\ main` | only the current folder and everything below it |
+| `Tab` | the next place |
+| `Shift+Tab` | the place before; from `everywhere` that is the last drive |
 | `m: rocket` | only drive M |
+| `.\ main` | only the current folder and everything below it |
 | `Backspace` in the empty box | everywhere again |
+
+Often you don't need any of this: when no name matches everywhere, vefind looks in the saved lists of the
+other drives and shows the first drive that has it. A drive has a saved list after you searched it once.
 
 "Everywhere" is the list `roots` in the config: your home folder and `C:\projects`. When the current
 folder is on a drive that is not in the list (a network drive such as `M:`), it means that drive.
@@ -32,7 +38,8 @@ folder is on a drive that is not in the list (a network drive such as `M:`), it 
 | put the path on the command line, also for a folder | `Ctrl+Y` |
 | open it: a folder in Explorer, a text file in the editor, a picture or PDF in its own app | `Ctrl+O` |
 | look inside the folder / go up one folder / back to the list | `→` / `←` / `Ctrl+R` |
-| pick several, then do any of this with all of them | `Tab` |
+| select several rows, then do any of this with all of them | `Shift+↓` / `Shift+↑` |
+| scroll the preview | `Shift+PgUp` / `Shift+PgDn`, or the wheel |
 
 Everything else is in the menu. Press `Ctrl+X`, then one letter:
 
@@ -61,8 +68,12 @@ If something is already typed at the prompt (`code `), Enter adds the path inste
 | `rocketower` | `rocket-tower`, a letter is missing |
 | `demo assets` | `assets` somewhere inside a folder with `demo` in its name |
 | `demo\assets` | the same, but `demo` must be a folder above |
+| `demo\` | everything inside the folders with `demo` in their name |
 | `main .ts` | files with `main` in the name that end in `.ts` |
 | `bao cao` | `Báo cáo.docx`: accents don't matter |
+
+Only names that match are listed, not what is inside a matching folder. To see that, press `→` on the
+folder or type a `\` after its name.
 
 The order of the folders:
 
@@ -70,7 +81,6 @@ The order of the folders:
 2. The name contains it at the start of a word, then in the middle of a word.
 3. A part is in the name and the rest in a folder above.
 4. The letters are in the name in this order.
-5. Folders that are only inside a matching folder.
 
 When two match equally well, the one in the current folder comes first, then what you pick often, then
 the one fewer folders deep. For files, everything that matches well in the current folder comes before

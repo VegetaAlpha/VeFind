@@ -7,7 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::app::{App, Capture, Click, Page, title, where_label};
+use crate::app::{App, Capture, Click, Page, Place, title, where_label};
 use crate::keys::{ACTIONS, Action, Before};
 use crate::search::lit_in_name;
 use crate::sys;
@@ -95,7 +95,6 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     match app.page {
         Some(Page::Keys(_)) => draw_keys_page(f, app, a),
         Some(Page::Menu) => draw_menu(f, app, a),
-        Some(Page::Places(sel)) => draw_places(f, app, a, sel),
         None => {}
     }
 }
@@ -111,15 +110,6 @@ fn tab(text: String, on: bool) -> Span<'static> {
     Span::styled(format!(" {text} "), if on { bold(INK).bg(GREEN) } else { st(FG) })
 }
 
-/// `C:` for a drive, else a short name.
-fn place_name(app: &App, row: usize) -> String {
-    match row {
-        0 => "everywhere".into(),
-        1 => ".\\ only here".into(),
-        _ => format!("{}:", app.drives[row - 2].letter),
-    }
-}
-
 fn draw_tabs(f: &mut Frame, app: &mut App, r: Rect) {
     fill(f, r, BAR_BG);
     let mut x = put(f, r.x, r.y, r.width, vec![Span::styled(" vefind ", bold(INK).bg(BLUE))]) + 1;
@@ -128,13 +118,15 @@ fn draw_tabs(f: &mut Frame, app: &mut App, r: Rect) {
         x = button(f, app, x, r, vec![tab(name.into(), on), key], Click::Do(action)) + 1;
     }
     let head = vec![Span::styled("Search ", st(DIM)), Span::styled(app.cfg.label(Action::Place), st(BLUE))];
-    let names: Vec<String> = (0..app.places()).map(|row| place_name(app, row)).collect();
+    let places = app.places();
+    let names: Vec<String> = places.iter().map(|p| app.place_name(p)).collect();
     let width = head.iter().map(|s| s.width()).sum::<usize>() + names.iter().map(|n| n.len() + 2).sum::<usize>() + 2;
     let Some(start) = r.right().checked_sub(width as u16).filter(|s| *s > x) else { return };
     x = button(f, app, start, r, head, Click::Do(Action::Place)) + 1;
-    for (row, name) in names.into_iter().enumerate() {
-        let on = app.place_of(row) == app.place;
-        x = button(f, app, x, r, vec![tab(name, on)], Click::Place(row));
+    for (i, name) in names.into_iter().enumerate() {
+        let has_it = app.found_on.is_some_and(|c| name.starts_with(c));
+        let label = if has_it { Span::styled(format!(" {name} "), bold(YELLOW)) } else { tab(name, places[i] == app.place) };
+        x = button(f, app, x, r, vec![label], Click::Place(i));
     }
 }
 
@@ -151,16 +143,12 @@ fn draw_input(f: &mut Frame, app: &mut App, r: Rect) {
     let info_w = info.width() as u16 + 1;
     let room = r.width.saturating_sub(info_w + 10);
     let mut x = put(f, r.x + 1, r.y, 2, vec![Span::styled("❯ ", bold(GREEN))]);
-    let row = (1..app.places()).find(|row| app.place_of(*row) == app.place).filter(|_| app.inside.is_none());
-    if let Some(row) = row {
-        let name = if row == 1 { ".\\".into() } else { place_name(app, row) };
-        x = put(f, x, r.y, 4, vec![Span::styled(format!(" {name} "), bold(INK).bg(BLUE))]) + 1;
+    if app.place != Place::Everywhere && app.inside.is_none() {
+        x = put(f, x, r.y, 12, vec![Span::styled(format!(" {} ", app.place_name(&app.place)), bold(INK).bg(BLUE))]) + 1;
     }
     let shown = fit_end(&app.input, usize::from(room));
     let end = if app.input.is_empty() {
-        let other = app.drives.iter().find(|d| !app.here.iter().any(|h| h.starts_with(&d.path)));
-        let hint = other.filter(|_| row.is_none()).map_or(String::new(), |d| format!("   .\\ only here   {}: only drive {}", d.letter.to_ascii_lowercase(), d.letter));
-        put(f, x, r.y, room, vec![Span::styled(format!("Type part of the name{hint}"), st(FAINT))]);
+        put(f, x, r.y, room, vec![Span::styled("Type part of the name", st(FAINT))]);
         x
     } else {
         put(f, x, r.y, room, vec![Span::styled(shown, bold(BRIGHT))])
@@ -177,7 +165,7 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
     let mut head = vec![Span::styled(format!(" {} ", title(app)), bold(GREEN))];
     let place = where_label(app);
     if !place.is_empty() {
-        head.push(Span::styled(format!("{} ", fit_end(&place, usize::from(area.width).saturating_sub(title(app).len() + 8))), st(DIM)));
+        head.push(Span::styled(format!("{} ", fit_end(&place, usize::from(area.width).saturating_sub(title(app).len() + 8))), st(if app.found_on.is_some() { YELLOW } else { DIM })));
     }
     let n = app.found.hits.len();
     let mut foot = if n == 0 { String::new() } else { format!(" {}/{} ", app.sel + 1, thousands(app.found.total)) };
@@ -193,12 +181,16 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
     app.top = app.top.min(app.sel).min(n.saturating_sub(rows));
 
     if n == 0 {
-        let text = if app.is_loading() { "Reading the disk…" } else { "Nothing found" };
+        let text = if app.is_loading() { "Reading the disk…".into() } else { format!("Nothing found{}", app.also_searched()) };
         put(f, inner.x + 1, inner.y, inner.width, vec![Span::styled(text, st(DIM))]);
+        if app.inside.is_none() && app.place != Place::Everywhere {
+            let hint = vec![Span::styled(app.cfg.label(Action::Place), st(BLUE)), Span::styled(" look in the next place", st(FAINT))];
+            put(f, inner.x + 1, inner.y + 1, inner.width, hint);
+        }
         return;
     }
     let shown: Vec<_> = app.found.hits[app.top..].iter().take(rows).map(|h| h.item).collect();
-    let widest = shown.iter().map(|i| app.lists.name(*i).width() + 1).max().unwrap_or(0);
+    let widest = shown.iter().map(|i| app.lists().name(*i).width() + 1).max().unwrap_or(0);
     let name_w = if app.inside.is_some() { usize::from(inner.width) } else { widest.clamp(12, usize::from(inner.width) * 11 / 20) };
     let base = app.here.first().filter(|_| app.here.len() == 1).map(|h| h.to_string_lossy().trim_end_matches('\\').len());
     for (k, item) in shown.into_iter().enumerate() {
@@ -207,10 +199,10 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
         if selected {
             fill(f, Rect { y, height: 1, ..inner }, SEL_BG);
         }
-        let path = app.lists.path(item);
+        let path = app.lists().path(item);
         let marked = app.marks.contains(&path);
         put(f, inner.x, y, 1, vec![Span::styled(if marked { "●" } else { " " }, st(YELLOW))]);
-        let name = app.lists.name(item);
+        let name = app.lists().name(item);
         let lit = lit_in_name(&app.query, name);
         let normal = if selected { bold(BRIGHT) } else if item.is_file() { st(FG) } else { st(BLUE) };
         let mut spans: Vec<Span> = name.char_indices().map(|(i, c)| Span::styled(c.to_string(), if lit.contains(&i) { bold(YELLOW) } else { normal })).collect();
@@ -226,7 +218,7 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
         if app.inside.is_none() {
             let px = x + room + 2;
             let parent = path.rsplit_once('\\').filter(|p| !p.1.is_empty()).map_or("", |p| p.0);
-            let is_here = app.lists.is_here(item);
+            let is_here = app.lists().is_here(item);
             let parent = match base {
                 Some(b) if is_here => format!(".{}", parent.get(b..).unwrap_or_default()),
                 _ if parent.ends_with(':') => format!("{parent}\\"),
@@ -271,7 +263,7 @@ fn draw_keybar(f: &mut Frame, app: &mut App, r: Rect) {
     if !file {
         hints.push((Action::Into, "look inside"));
     }
-    hints.extend([(Action::Back, "up"), (Action::Mark, "select more"), (Action::Place, "where")]);
+    hints.extend([(Action::Place, "next place"), (Action::Back, "up"), (Action::Mark, "select")]);
     if app.inside.is_some() {
         hints.insert(0, (Action::Start, "back to the list"));
     }
@@ -310,25 +302,6 @@ fn draw_menu(f: &mut Frame, app: &mut App, screen: Rect) {
         put(f, r.x + 2, r.y, 4, vec![Span::styled(key, bold(BLUE))]);
         put(f, r.x + 6, r.y, r.width.saturating_sub(7), vec![Span::styled(what, st(FG))]);
         app.clicks.push((r, Click::Do(action)));
-    }
-}
-
-fn draw_places(f: &mut Frame, app: &mut App, screen: Rect, sel: usize) {
-    let folders = |v: &[std::path::PathBuf]| v.iter().map(|p| sys::short(&p.to_string_lossy())).collect::<Vec<_>>().join(" + ");
-    let mut rows = vec![(app.cfg.label(Action::Place), "Everywhere, here first".to_string()), (".".into(), format!("Only here: {}", fit_end(&folders(&app.here), 32)))];
-    rows.extend(app.drives.iter().map(|d| (d.letter.to_string(), format!("Drive {}:  {}", d.letter, d.what))));
-    let h = (rows.len() as u16 + 2).min(screen.height - 2);
-    let w = 56.min(screen.width);
-    let inner = window(f, Rect { x: screen.width - w, y: 1, width: w, height: h }, "Search where?", " press the key, or ↑ ↓ Enter ".into());
-    app.clicks.clear();
-    for (row, (key, what)) in rows.into_iter().take(usize::from(inner.height)).enumerate() {
-        let r = Rect { y: inner.y + row as u16, height: 1, ..inner };
-        if row == sel {
-            fill(f, r, SEL_BG);
-        }
-        put(f, r.x + 2, r.y, 8, vec![Span::styled(key, bold(BLUE))]);
-        put(f, r.x + 11, r.y, r.width.saturating_sub(12), vec![Span::styled(what, st(FG))]);
-        app.clicks.push((r, Click::Place(row)));
     }
 }
 
