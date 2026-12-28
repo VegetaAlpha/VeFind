@@ -1,7 +1,7 @@
 # vefind
 
 A fast file and folder finder for the Windows terminal. Press a key, type part of a name,
-press Enter.
+press Enter. [Install it](#install) with one line.
 
 | Key | Finds |
 |---|---|
@@ -103,7 +103,28 @@ the rest.
 
 ## Install
 
-Needs [Rust](https://rustup.rs).
+**Windows**, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/VegetaAlpha/VeFind/main/install.ps1 | iex
+```
+
+Then open a new PowerShell and press `Ctrl+T` or `Ctrl+G`. The same line updates vefind later.
+
+It downloads the newest release, checks its checksum, puts `vefind.exe` in
+`%LOCALAPPDATA%\Programs\vefind`, writes the files in `%APPDATA%\vefind` and adds one line to your
+PowerShell profile. Nothing else is needed, and no admin rights. `$env:VEFIND_VERSION = 'v0.1.0'` picks a
+version.
+
+**Manual**: download
+[vefind-windows-x64.zip](https://github.com/VegetaAlpha/VeFind/releases/latest/download/vefind-windows-x64.zip),
+unpack it, run `vefind.exe setup` and add this line to your PowerShell profile:
+
+```powershell
+. "$env:APPDATA\vefind\vefind.ps1"
+```
+
+**From the code** (needs [Rust](https://rustup.rs)):
 
 ```powershell
 git clone https://github.com/VegetaAlpha/VeFind.git
@@ -111,12 +132,7 @@ cd VeFind
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
-It builds vefind, puts it in `%LOCALAPPDATA%\Programs\vefind` and writes the files in `%APPDATA%\vefind`.
-Then add this line to your PowerShell profile:
-
-```powershell
-. "$env:APPDATA\vefind\vefind.ps1"
-```
+There is no version for macOS yet.
 
 VS Code keeps `Ctrl+G` for itself in its terminal. To let it through, add this to its `settings.json`:
 
@@ -171,6 +187,8 @@ Everything else is in `%APPDATA%\vefind\config.toml`: the folders to search, nam
 | `preview.rs`, `highlight.rs` | the right side |
 | `keys.rs`, `config.rs`, `recent.rs` | keys; `config.toml`; what was picked before |
 | `shell.rs`, `session.rs`, `sys.rs` | PowerShell and AutoHotkey files; the folder of a Claude session; Windows |
+
+Pushing a tag like `v0.1.0` builds vefind and publishes it (`.github/workflows/release.yml`).
 
 `cargo test` runs the tests. `vefind files --snapshot 120x30 --keys "main<down>"` prints one frame
 without a terminal.
