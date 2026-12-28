@@ -3,7 +3,8 @@
 #   irm https://raw.githubusercontent.com/VegetaAlpha/VeFind/main/install.ps1 | iex
 #
 # Downloads the zip from GitHub Releases, checks it against SHA256SUMS.txt, puts vefind.exe in
-# %LOCALAPPDATA%\Programs\vefind and loads vefind in your PowerShell profile. Run it again to update.
+# %LOCALAPPDATA%\Programs\vefind, loads vefind in your PowerShell profile and sets it as the editor of
+# Claude Code (Ctrl+G there). Run it again to update.
 # Set $env:VEFIND_VERSION = 'v0.1.0' first to pick a version.
 #
 # Started from a copy of the code (powershell -ExecutionPolicy Bypass -File install.ps1) it builds

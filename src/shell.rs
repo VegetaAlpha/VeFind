@@ -1,4 +1,4 @@
-//! Writes the two files that connect vefind to PowerShell (`vefind.ps1`) and, inside Claude / Codex,
+//! Writes the two files that connect vefind to PowerShell (`vefind.ps1`) and, inside Codex,
 //! to AutoHotkey (`vefind.ahk`). Written again every time a key changes.
 
 use std::path::{Path, PathBuf};
@@ -65,8 +65,8 @@ function global:vefind {
 
 const AUTOHOTKEY: &str = "\
 ; Written by vefind. Change keys inside vefind (Ctrl+X K), not here.\r
-; vefind itself uses the same keys, so they are left alone while it is open.\r
-VefindAsks() => InAI() && WinGetTitle(\"A\") != \"vefind\"\r
+; Only for Codex: Claude Code opens vefind on its own.\r
+VefindAsks() => InAI() && WinGetTitle(\"A\") ~= \"i)\\bcodex\\b\"\r
 #HotIf VefindAsks()\r
 ";
 

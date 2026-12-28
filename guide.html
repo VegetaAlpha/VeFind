@@ -154,13 +154,13 @@ table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-bl
 </div></section>
 
 <section class="band"><div class="in">
-  <h2>In Claude and Codex the same keys give <code>@path</code></h2>
+  <h2>In Claude Code, <kbd>Ctrl+G</kbd> puts <code>@path</code> in the prompt</h2>
   <div class="flow">
-    <div><h3>Press the key in the chat</h3><p><kbd>Ctrl+T</kbd> for a file, <kbd>Ctrl+G</kbd> for a folder. In Windows Terminal, with AutoHotkey running.</p></div>
-    <div><h3>vefind opens in a small pane</h3><p>If several Claude sessions are open, the folders of all of them come first.</p></div>
-    <div><h3>Enter puts the path in the chat</h3><p><code>@C:\Users\you\projects\dragon-dash\</code><br>With a space in the name: <code>@"C:\Users\you\My game\"</code></p></div>
+    <div><h3>Type, then press Ctrl+G</h3><p>For example <code>look at</code>, then <kbd>Ctrl+G</kbd>. For a file, press <kbd>Ctrl+T</kbd> once vefind is open.</p></div>
+    <div><h3>vefind opens in the same window</h3><p>What is in the folder of that Claude session comes first.</p></div>
+    <div><h3>Enter puts the path behind your text</h3><p><code>@C:\Users\you\projects\dragon-dash\</code><br>With a space in the name: <code>@"C:\Users\you\My game\"</code></p></div>
   </div>
-  <p class="warn"><b>Before the first time:</b> right-click the green H icon near the clock and choose Reload Script. The last step, the paste into the chat, has not been tried in a real chat yet (28 December 2026).</p>
+  <p class="small">No other program is needed. Open Claude again after installing vefind. <kbd>Ctrl+G</kbd> then no longer opens a text editor for the prompt; the README says how to get that back. Codex still needs AutoHotkey.</p>
 </div></section>
 
 <section class="band white"><div class="in">
@@ -258,7 +258,7 @@ const jobs=[
   [K('Ctrl+X'),'menu1','The menu with what you need less often: press one letter.'],
   [K('K'),'key1','All keys and what they do. Go to the one you want with the arrows, or click it.'],
   [K('Enter'),'key2','It waits for the new key.'],
-  [K('Ctrl+P'),'key3','Done, and saved. It works at once in PowerShell and after about two seconds in Claude. A key that is already used is refused. Del gives the default key back.']]],
+  [K('Ctrl+P'),'key3','Done, and saved. It works at once in PowerShell and after about two seconds in Codex. A key that is already used is refused. Del gives the default key back.']]],
 ];
 let j=0,s=2;
 const draw=()=>{

@@ -1,6 +1,7 @@
 //! vefind: a fast file and folder finder in the terminal.
 
 mod app;
+mod claude;
 mod column;
 mod command_list;
 mod config;
@@ -29,6 +30,7 @@ use anyhow::{Context, Result, bail};
 use ratatui::backend::{CrosstermBackend, TestBackend};
 
 use app::{App, Outcome, Target};
+use claude::Connected;
 use command_list::Picked;
 use config::Config;
 use history::History;
@@ -42,14 +44,15 @@ vefind: find files and folders fast
   vefind folders           find a folder (this is what `vefind` alone does)
   vefind files             find a file
   vefind history [WORDS]   find a command that was typed in PowerShell
+  vefind claude FILE       find a folder or file and add @path to FILE; Claude Code starts this with Ctrl+G
   vefind find WHAT WORDS   print the best matches, without the screen
   vefind list WHAT         print everything it knows, one path per line
   vefind read [DRIVE]      bring the saved list up to date; vefind starts this itself
-  vefind setup             write the PowerShell and AutoHotkey files
+  vefind setup             write the PowerShell and AutoHotkey files, connect Claude Code
   vefind bench [WORDS]     measure how fast it is on this computer
 
   --insert                 always give the path back, never go to the folder
-  --claude                 copy @path for Claude / Codex instead
+  --claude                 copy @path instead, for Codex
   --history FILE           where PowerShell keeps the commands
   --cwd FOLDER             use this folder as \"here\"
   --only-here              nothing outside that folder
@@ -121,6 +124,13 @@ fn setup() -> Result<()> {
     println!("Settings    {}", config::file().display());
     println!("PowerShell  {}", shell::powershell_file().display());
     println!("AutoHotkey  {}", shell::autohotkey_file().display());
+    let settings = claude::settings_file();
+    match claude::connect() {
+        Ok(Connected::Yes) => println!("Claude      {}: open Claude again, then press Ctrl+G", settings.display()),
+        Ok(Connected::NoClaude) => println!("Claude      not found; run `vefind setup` again when it is installed"),
+        Ok(Connected::OtherEditor(e)) => println!("Claude      Ctrl+G keeps opening your editor: {e}"),
+        Err(e) => println!("Claude      {e:#}"),
+    }
     for action in LAUNCH.into_iter().filter(|a| cfg.key(*a).is_some()) {
         println!("  {:<10} {}", cfg.label(action), keys::describe(action));
     }
@@ -225,6 +235,27 @@ fn finish(outcome: Outcome, claude: bool) -> Result<()> {
     Ok(())
 }
 
+fn run_app(app: &mut App, title: Option<&str>) -> Result<Outcome> {
+    let (screen, writer) = sys::Screen::open(title)?;
+    sys::go_first();
+    let result = ratatui::Terminal::new(CrosstermBackend::new(writer)).map_err(Into::into).and_then(|mut t| app.run(&mut t));
+    drop(screen);
+    result
+}
+
+/// Claude waits until vefind is closed, then reads the prompt again from the file.
+fn claude_prompt(cfg: Config, args: &Args, here: PathBuf) -> Result<()> {
+    let file = Path::new(args.words.get(1).context("vefind claude needs the file with the prompt")?);
+    if !claude::is_prompt(file) {
+        return claude::open_in_notepad(file);
+    }
+    let mut app = App::new(cfg, false, vec![here], Target::Claude);
+    if let Outcome::Insert(paths) = run_app(&mut app, None)? {
+        claude::add_to_prompt(file, &paths)?;
+    }
+    std::process::exit(0);
+}
+
 /// The words come from the command line, or from PowerShell what is typed there already.
 fn history(cfg: Config, args: &Args) -> Result<()> {
     let words = std::env::var("VEFIND_LINE").unwrap_or_else(|_| args.words[1..].join(" "));
@@ -262,6 +293,7 @@ fn main() -> Result<()> {
             return lists::read(&lists::everywhere(&cfg, drive.as_deref(), args.all), &cfg.skip, args.again, |line| println!("{line}"));
         }
         Some("history") => return history(cfg, &args),
+        Some("claude") => return claude_prompt(cfg, &args, here),
         Some("bench") => return bench(&cfg, &args.words[1..], &here, args.all),
         _ => {}
     }
@@ -273,10 +305,7 @@ fn main() -> Result<()> {
     if let Some(size) = args.snapshot {
         return snapshot(&mut app, size, &args.keys);
     }
-    let (screen, writer) = sys::Screen::open(args.claude.then_some("vefind"))?;
-    sys::go_first();
-    let result = ratatui::Terminal::new(CrosstermBackend::new(writer)).map_err(Into::into).and_then(|mut t| app.run(&mut t));
-    drop(screen);
-    finish(result?, args.claude)?;
+    let outcome = run_app(&mut app, args.claude.then_some("vefind"))?;
+    finish(outcome, args.claude)?;
     std::process::exit(if app.keys_changed && !args.claude { 3 } else { 0 });
 }
