@@ -64,6 +64,24 @@ pub enum Click {
     KeyRow(usize),
     /// Its number in `App::places`.
     Place(usize),
+    /// Select this row of the list, or take it out again.
+    Mark(usize),
+    /// Take this one out of `App::marks`.
+    Unmark(usize),
+}
+
+/// A row that was selected. It stays when something else is searched.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Mark {
+    pub path: String,
+    pub is_file: bool,
+}
+
+/// Where a name was found that is not in the normal list.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Elsewhere {
+    Hidden,
+    Drive(char),
 }
 
 /// Where to search.
@@ -88,13 +106,12 @@ pub struct App {
     pub show_all: bool,
     pub input: String,
     pub query: Query,
-    /// Nothing here has the name, but this drive does: its letter.
-    pub found_on: Option<char>,
+    pub found_on: Option<Elsewhere>,
     pub loading: bool,
     pub found: Found,
     pub sel: usize,
     pub top: usize,
-    pub marks: Vec<String>,
+    pub marks: Vec<Mark>,
     pub show_preview: bool,
     pub preview: Option<(String, Preview)>,
     pub preview_top: usize,
@@ -110,6 +127,10 @@ pub struct App {
     lists: Lists,
     /// The saved lists of the other drives, opened when they are needed.
     other_drives: Option<Vec<(char, Lists)>>,
+    /// The usual folders with hidden names, asked for when a search needs it.
+    hidden: Option<Lists>,
+    hidden_asked: bool,
+    hidden_loading: bool,
     /// The list of the current folder is still being read.
     here_loading: bool,
     picked: Vec<(String, u16)>,
@@ -172,6 +193,9 @@ impl App {
             source: None,
             lists: Lists::default(),
             other_drives: None,
+            hidden: None,
+            hidden_asked: false,
+            hidden_loading: false,
             here_loading: false,
             picked: recent::scores(),
             select_next: None,
@@ -214,6 +238,9 @@ impl App {
         }
         self.source = Some(source.clone());
         self.other_drives = None;
+        self.hidden = None;
+        self.hidden_asked = false;
+        self.hidden_loading = false;
         let on_chosen_drive = matches!(self.place, Place::Drive(_));
         let own = if self.inside.is_some() || on_chosen_drive { None } else { lists::on_their_own(&self.here, &source) };
         self.here_loading = own.is_some();
@@ -229,14 +256,19 @@ impl App {
         match which {
             Which::All => self.lists.set_all(index, here, &self.picked),
             Which::Here => self.lists.set_here(Some(index), &self.picked),
+            Which::Hidden => self.hidden.get_or_insert_default().set_all(index, here, &[]),
         }
         self.search(keep);
     }
 
     /// The list that `found` is about.
     pub fn lists(&self) -> &Lists {
-        let other = self.found_on.and_then(|c| self.other_drives.as_ref()?.iter().find(|d| d.0 == c));
-        other.map_or(&self.lists, |d| &d.1)
+        let other = match self.found_on {
+            None => None,
+            Some(Elsewhere::Hidden) => self.hidden.as_ref(),
+            Some(Elsewhere::Drive(c)) => self.other_drives.as_ref().and_then(|all| all.iter().find(|d| d.0 == c)).map(|d| &d.1),
+        };
+        other.unwrap_or(&self.lists)
     }
 
     fn search(&mut self, keep: Option<String>) {
@@ -247,8 +279,8 @@ impl App {
         let scope = Scope { kind: self.kind(), roots: self.inside.is_none(), only_here };
         self.found = search(&self.lists, &scope, &self.query);
         self.found_on = None;
-        if self.place == Place::Everywhere && self.inside.is_none() && self.found.fit() >= Fit::Scattered {
-            self.search_other_drives(&scope);
+        if self.can_look_elsewhere() && !self.query.is_empty() && self.found.fit() >= Fit::Scattered {
+            self.search_elsewhere(&scope);
         }
         self.sel = keep.and_then(|p| self.found.hits.iter().position(|h| self.lists().path(h.item).eq_ignore_ascii_case(&p))).unwrap_or(0);
         if self.sel > 0 {
@@ -257,31 +289,58 @@ impl App {
         self.top = self.top.min(self.sel);
     }
 
-    /// Only looks at lists that were saved before: reading a drive can take minutes.
-    /// What was often picked is left out, looking that up is most of the work.
-    fn search_other_drives(&mut self, scope: &Scope) {
-        if self.query.is_empty() {
-            return;
-        }
-        let drives = self.other_drives.take().unwrap_or_else(|| self.open_other_drives());
-        for (letter, lists) in &drives {
-            let found = search(lists, scope, &self.query);
-            if found.fit() == Fit::Name {
-                self.found = found;
-                self.found_on = Some(*letter);
-                break;
-            }
-        }
-        self.other_drives = Some(drives);
+    fn can_look_elsewhere(&self) -> bool {
+        self.inside.is_none() && !matches!(self.place, Place::Drive(_))
     }
 
-    /// ` here, or on C: M:` after the other drives did not have the name either.
+    /// Hidden names in the current folder come first, then the other drives, then all hidden names.
+    fn search_elsewhere(&mut self, scope: &Scope) {
+        self.ask_for_hidden();
+        if !scope.only_here && self.other_drives.is_none() {
+            self.other_drives = Some(self.open_other_drives());
+        }
+        let named = |lists: &Lists, only_here| Some(search(lists, &Scope { only_here, ..*scope }, &self.query)).filter(|f| f.fit() == Fit::Name);
+        let in_hidden = || Some((Elsewhere::Hidden, named(self.hidden.as_ref()?, scope.only_here)?));
+        let on_drives = || self.other_drives.as_ref()?.iter().find_map(|(letter, lists)| Some((Elsewhere::Drive(*letter), named(lists, false)?)));
+        let hidden_here = self.hidden.as_ref().is_some_and(|h| named(h, true).is_some());
+        let hit = if hidden_here || scope.only_here { in_hidden() } else { on_drives().or_else(in_hidden) };
+        if let Some((place, found)) = hit {
+            self.found = found;
+            self.found_on = Some(place);
+        }
+    }
+
+    /// Only for the usual folders: a whole drive with its hidden names is too much to read unasked.
+    fn ask_for_hidden(&mut self) {
+        let usual = self.source.as_ref().is_some_and(|s| !s.all && s.roots == self.cfg.roots);
+        if usual && !self.hidden_asked {
+            self.hidden_asked = true;
+            self.hidden_loading = true;
+            lists::follow_hidden(&self.cfg, &self.job, &self.tx);
+        }
+    }
+
+    /// ` here, on C: M: or among hidden names` after the name was in none of them.
     pub fn also_searched(&self) -> String {
-        let drives = self.other_drives.as_ref().filter(|d| !d.is_empty() && self.place == Place::Everywhere && self.inside.is_none());
-        let letters = |d: &Vec<(char, Lists)>| d.iter().map(|d| format!(" {}:", d.0)).collect::<String>();
-        drives.map_or(String::new(), |d| format!(" here, or on{}", letters(d)))
+        if !self.can_look_elsewhere() || self.query.is_empty() {
+            return String::new();
+        }
+        let drives = self.other_drives.as_ref().filter(|d| !d.is_empty() && self.place == Place::Everywhere);
+        let on_drives = drives.map(|d| format!(" on{}", d.iter().map(|d| format!(" {}:", d.0)).collect::<String>()));
+        let hidden = self.hidden.as_ref().map(|_| " among hidden names".to_string());
+        match (on_drives, hidden) {
+            (None, None) => String::new(),
+            (Some(one), None) | (None, Some(one)) => format!(" here or{one}"),
+            (Some(drives), Some(hidden)) => format!(" here,{drives} or{hidden}"),
+        }
     }
 
+    pub fn is_looking_elsewhere(&self) -> bool {
+        self.hidden_loading
+    }
+
+    /// Only lists that were saved before: reading a drive can take minutes.
+    /// What was often picked is left out, looking that up is most of the work.
     fn open_other_drives(&self) -> Vec<(char, Lists)> {
         let open = |d: &Drive| {
             let source = lists::everywhere(&self.cfg, Some(&d.path), self.show_all);
@@ -301,14 +360,25 @@ impl App {
         self.selected_item().map(|i| self.lists().path(i))
     }
 
-    fn picked_paths(&self) -> Vec<String> {
-        if self.marks.is_empty() { self.selected().into_iter().collect() } else { self.marks.clone() }
+    fn selected_mark(&self) -> Option<Mark> {
+        self.selected_item().map(|i| Mark { path: self.lists().path(i), is_file: i.is_file() })
+    }
+
+    /// What the next key is about: the selected rows, or else the row with the cursor.
+    pub fn picked(&self) -> Vec<Mark> {
+        if self.marks.is_empty() { self.selected_mark().into_iter().collect() } else { self.marks.clone() }
+    }
+
+    /// Enter goes to the folder; otherwise it gives the paths back.
+    pub fn goes_there(&self) -> bool {
+        self.target == Target::Shell { insert: false } && matches!(self.picked().as_slice(), [one] if !one.is_file)
     }
 
     pub fn run<B: ratatui::backend::Backend>(&mut self, term: &mut ratatui::Terminal<B>) -> Result<Outcome>
     where
         B::Error: std::error::Error + Send + Sync + 'static,
     {
+        lists::prepare_hidden(&self.cfg);
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             sys::go_first();
@@ -344,7 +414,7 @@ impl App {
         }
         self.refresh_preview();
         let end = Instant::now() + Duration::from_secs(30);
-        while self.is_loading() && Instant::now() < end {
+        while (self.is_loading() || self.hidden_loading) && Instant::now() < end {
             if let Ok(m) = self.rx.recv_timeout(Duration::from_millis(100)) {
                 self.handle(m);
             }
@@ -382,9 +452,10 @@ impl App {
                 match which {
                     Which::All => self.loading = !done,
                     Which::Here => self.here_loading = !done,
+                    Which::Hidden => self.hidden_loading = !done,
                 }
                 // Half a list of the current folder would hide what the big list knows about it.
-                let useful = which == Which::All || done || !self.lists.has_here();
+                let useful = which != Which::Here || done || !self.lists.has_here();
                 if let Some(index) = index.filter(|_| useful) {
                     self.set_list(which, index);
                 }
@@ -455,7 +526,7 @@ impl App {
         self.drives.iter().find(|d| d.letter.eq_ignore_ascii_case(&letter)).map(|d| Place::Drive(d.path.clone()))
     }
 
-    /// In the order of the Tab key.
+    /// In the order of the key for the next place.
     pub fn places(&self) -> Vec<Place> {
         let drives = self.drives.iter().map(|d| Place::Drive(d.path.clone()));
         [Place::Everywhere, Place::OnlyHere].into_iter().chain(drives).collect()
@@ -471,11 +542,10 @@ impl App {
     }
 
     /// The place after this one, or before it; the words stay.
-    fn next_place(&mut self, back: bool) {
+    fn next_place(&mut self) {
         let places = self.places();
         let now = places.iter().position(|p| *p == self.place).unwrap_or(0);
-        let step = if back { places.len() - 1 } else { 1 };
-        self.go_to(places[(now + step) % places.len()].clone());
+        self.go_to(places[(now + 1) % places.len()].clone());
     }
 
     fn go_to(&mut self, place: Place) {
@@ -521,17 +591,16 @@ impl App {
         match a {
             Action::Files => self.show(true),
             Action::Folders => self.show(false),
+            Action::Quit if !self.marks.is_empty() => self.marks.clear(),
             Action::Quit => self.outcome = Some(Outcome::Nothing),
-            Action::Place => self.next_place(false),
-            Action::PlaceBefore => self.next_place(true),
+            Action::Place => self.next_place(),
             Action::Menu => self.page = Some(Page::Menu),
             Action::Accept => self.accept(false),
             Action::Insert => self.accept(true),
-            Action::Open => self.each_then_close(|cfg, p| sys::open(&cfg.editor, p)),
-            Action::Edit => self.each_then_close(|cfg, p| sys::edit(&cfg.editor, p)),
-            Action::Reveal => self.each_then_close(|_, p| sys::reveal(p)),
+            Action::Open => self.each_then_close(|cfg, m| sys::open(&cfg.editor, &m.path)),
+            Action::OpenOther => self.each_then_close(|cfg, m| if m.is_file { sys::reveal(&m.path) } else { sys::edit(&cfg.editor, &m.path) }),
             Action::Copy => {
-                let paths = self.picked_paths();
+                let paths = paths_of(&self.picked());
                 if !paths.is_empty() {
                     self.toast = match sys::copy(&paths.join("\r\n")) {
                         Ok(()) => format!("Copied {}", if paths.len() == 1 { paths[0].clone() } else { format!("{} paths", paths.len()) }),
@@ -566,7 +635,6 @@ impl App {
                 self.mark();
                 self.move_to(self.sel.saturating_sub(1));
             }
-            Action::ClearMarks => self.marks.clear(),
             Action::ShowAll => {
                 self.show_all = !self.show_all;
                 self.load(false);
@@ -594,12 +662,12 @@ impl App {
 
     /// Selects the row, or takes it out again.
     fn mark(&mut self) {
-        let Some(path) = self.selected() else { return };
-        match self.marks.iter().position(|m| *m == path) {
+        let Some(new) = self.selected_mark() else { return };
+        match self.marks.iter().position(|m| m.path == new.path) {
             Some(i) => {
                 self.marks.remove(i);
             }
-            None => self.marks.push(path),
+            None => self.marks.push(new),
         }
     }
 
@@ -622,14 +690,13 @@ impl App {
     }
 
     fn accept(&mut self, always_insert: bool) {
-        let paths = self.picked_paths();
+        let paths = paths_of(&self.picked());
         let Some(first) = paths.first().cloned() else { return };
         if let Some(gone) = paths.iter().find(|p| !Path::new(p).exists()) {
             self.toast = format!("It is gone: {gone}");
             return;
         }
-        let go = self.target == Target::Shell { insert: false } && !always_insert && paths.len() == 1 && Path::new(&first).is_dir();
-        if go {
+        if self.goes_there() && !always_insert {
             return self.close(&paths, Outcome::Go(first));
         }
         let text = |p: &String| match self.target {
@@ -641,13 +708,13 @@ impl App {
         self.close(&paths, out);
     }
 
-    fn each_then_close(&mut self, open: impl Fn(&Config, &str) -> Result<()>) {
-        let paths = self.picked_paths();
-        if paths.is_empty() {
+    fn each_then_close(&mut self, open: impl Fn(&Config, &Mark) -> Result<()>) {
+        let picked = self.picked();
+        if picked.is_empty() {
             return;
         }
-        match paths.iter().try_for_each(|p| open(&self.cfg, p)) {
-            Ok(()) => self.close(&paths, Outcome::Nothing),
+        match picked.iter().try_for_each(|m| open(&self.cfg, m)) {
+            Ok(()) => self.close(&paths_of(&picked), Outcome::Nothing),
             Err(e) => self.toast = format!("{e:#}"),
         }
     }
@@ -706,6 +773,11 @@ impl App {
                 Some(Click::Do(a)) => self.act(a),
                 Some(Click::KeyRow(i)) => self.page = Some(Page::Keys(KeysPage { sel: i, capture: Capture::Waiting })),
                 Some(Click::Place(i)) => self.go_to(self.places()[i].clone()),
+                Some(Click::Mark(row)) => {
+                    self.move_to(row);
+                    self.mark();
+                }
+                Some(Click::Unmark(i)) => drop(self.marks.remove(i)),
                 None if matches!(self.page, Some(Page::Menu)) => self.page = None,
                 None if self.page.is_none() && on(self.list_area) => {
                     let row = self.top + usize::from(m.row - self.list_area.y);
@@ -744,6 +816,10 @@ impl App {
     }
 }
 
+fn paths_of(marks: &[Mark]) -> Vec<String> {
+    marks.iter().map(|m| m.path.clone()).collect()
+}
+
 /// `@C:\a\` for a folder, `@"C:\a b.txt"` when there is a space.
 fn for_claude(path: &str) -> String {
     let path = if Path::new(path).is_dir() { format!("{}\\", path.trim_end_matches('\\')) } else { path.to_string() };
@@ -762,9 +838,12 @@ fn from_here(path: &str, cwd: &Path) -> String {
 pub fn where_label(app: &App) -> String {
     let list = |v: &[PathBuf]| v.iter().map(|p| sys::short(&p.to_string_lossy())).collect::<Vec<_>>().join(" + ");
     let roots = app.source.as_ref().map(|s| list(&s.roots)).unwrap_or_default();
+    if let Some(Elsewhere::Drive(letter)) = app.found_on {
+        return format!("not in {roots}, but on {letter}:");
+    }
     match (&app.inside, &app.place) {
         (Some(d), _) => sys::short(&d.to_string_lossy()),
-        _ if app.found_on.is_some() => format!("not in {roots}, but on {}:", app.found_on.unwrap_or_default()),
+        _ if app.found_on == Some(Elsewhere::Hidden) => "hidden or git-ignored".into(),
         (_, Place::OnlyHere) => list(&app.here),
         (_, Place::Everywhere) if !app.here.is_empty() => format!("here first, then {roots}"),
         _ => roots,
@@ -793,6 +872,11 @@ mod tests {
         app.job.fetch_add(1, SeqCst);
         app.picked.clear();
         app
+    }
+
+    fn press_key(app: &mut App, key: &str) {
+        let chord = Chord::parse(key).unwrap();
+        app.press(KeyEvent::new(chord.code, chord.mods));
     }
 
     #[test]
@@ -828,19 +912,17 @@ mod tests {
     }
 
     #[test]
-    fn tab_goes_through_the_places_and_keeps_the_words() {
+    fn one_key_goes_through_the_places_and_keeps_the_words() {
         let mut app = app();
         let drive = Place::Drive(small_folder());
         app.drives = vec![Drive { path: small_folder(), letter: 'M' }];
         app.ask("rocket".into());
-        let mut press = |key: &str| {
-            let chord = Chord::parse(key).unwrap();
-            app.press(KeyEvent::new(chord.code, chord.mods));
+        let press = |app: &mut App| {
+            press_key(app, "ctrl-d");
             (app.place.clone(), app.input.clone())
         };
         let at = |place: &Place| (place.clone(), "rocket".to_string());
-        assert_eq!(["tab", "tab", "tab"].map(&mut press), [at(&Place::OnlyHere), at(&drive), at(&Place::Everywhere)]);
-        assert_eq!(["shift-tab", "shift-tab"].map(&mut press), [at(&drive), at(&Place::OnlyHere)]);
+        assert_eq!([(); 3].map(|()| press(&mut app)), [at(&Place::OnlyHere), at(&drive), at(&Place::Everywhere)]);
     }
 
     #[test]
@@ -856,7 +938,7 @@ mod tests {
             (app.selected().unwrap_or_default(), app.found_on)
         };
         assert_eq!(ask("rocket"), ("C:\\rocket".into(), None));
-        assert_eq!(ask("rocket tower"), ("M:\\art\\rocket-tower".into(), Some('M')));
+        assert_eq!(ask("rocket tower"), ("M:\\art\\rocket-tower".into(), Some(Elsewhere::Drive('M'))));
         assert_eq!(ask("skym"), ("C:\\s-k-y-m".into(), None), "first letters are a good match too");
         assert_eq!(ask("nowhere"), (String::new(), None));
         app.go_to(Place::OnlyHere);
@@ -864,16 +946,60 @@ mod tests {
     }
 
     #[test]
-    fn shift_and_an_arrow_select_rows() {
+    fn hidden_names_help_after_the_other_drives_but_first_in_the_current_folder() {
+        let mut app = app();
+        app.here = vec!["C:\\web".into()];
+        let mut drive = Lists::default();
+        drive.set_all(Arc::new(index_of("M:\\", &["sunflower\\", "rocket\\"])), &[], &[]);
+        app.other_drives = Some(vec![('M', drive)]);
+        app.set_list(Which::All, Arc::new(index_of("C:\\", &["web\\", "web\\src\\"])));
+        app.set_list(Which::Hidden, Arc::new(index_of("C:\\", &["web\\", "web\\src\\", "web\\build\\", "web\\build\\rocket\\", "tmp\\", "tmp\\sunflower\\", "tmp\\moon\\"])));
+        let ask = |app: &mut App, words: &str| {
+            app.ask(words.into());
+            app.search(None);
+            (app.selected().unwrap_or_default(), app.found_on)
+        };
+        assert_eq!(ask(&mut app, "src"), ("C:\\web\\src".into(), None));
+        assert_eq!(ask(&mut app, "rocket"), ("C:\\web\\build\\rocket".into(), Some(Elsewhere::Hidden)));
+        assert_eq!(ask(&mut app, "sunflower"), ("M:\\sunflower".into(), Some(Elsewhere::Drive('M'))));
+        assert_eq!(ask(&mut app, "moon"), ("C:\\tmp\\moon".into(), Some(Elsewhere::Hidden)));
+        app.place = Place::OnlyHere;
+        assert_eq!(ask(&mut app, "moon"), (String::new(), None));
+        assert_eq!(app.also_searched(), " here or among hidden names");
+        assert_eq!(ask(&mut app, "rocket"), ("C:\\web\\build\\rocket".into(), Some(Elsewhere::Hidden)));
+    }
+
+    #[test]
+    fn tab_selects_rows_and_esc_unselects_them() {
         let mut app = app();
         app.set_list(Which::All, Arc::new(index_of("C:\\", &["a\\", "b\\", "c\\"])));
-        app.act(Action::Down);
-        app.act(Action::Mark);
-        app.act(Action::Mark);
-        assert_eq!((app.marks.clone(), app.sel), (vec!["C:\\a".to_string(), "C:\\b".into()], 3));
-        app.act(Action::Up);
-        app.act(Action::MarkUp);
-        assert_eq!((app.marks.clone(), app.sel), (vec!["C:\\a".to_string()], 1));
+        let marks = |app: &App| paths_of(&app.marks);
+        press_key(&mut app, "down");
+        ["tab", "tab"].iter().for_each(|k| press_key(&mut app, k));
+        assert_eq!((marks(&app), app.sel), (vec!["C:\\a".to_string(), "C:\\b".into()], 3));
+        press_key(&mut app, "up");
+        press_key(&mut app, "shift-tab");
+        assert_eq!((marks(&app), app.sel), (vec!["C:\\a".to_string()], 1));
+        press_key(&mut app, "esc");
+        assert_eq!((marks(&app), app.outcome.is_none()), (vec![], true));
+        press_key(&mut app, "esc");
+        assert_eq!(app.outcome, Some(Outcome::Nothing));
+    }
+
+    #[test]
+    fn selected_rows_stay_when_something_else_is_searched() {
+        let mut app = app();
+        app.set_list(Which::All, Arc::new(index_of("C:\\", &["one\\", "one\\a.txt", "two\\"])));
+        app.ask("one".into());
+        app.search(None);
+        assert!(app.goes_there());
+        press_key(&mut app, "tab");
+        app.files = true;
+        app.ask("a.txt".into());
+        press_key(&mut app, "tab");
+        let picked = app.picked();
+        assert_eq!(picked, [Mark { path: "C:\\one".into(), is_file: false }, Mark { path: "C:\\one\\a.txt".into(), is_file: true }]);
+        assert!(!app.goes_there(), "two paths are put on the command line");
     }
 
     #[test]

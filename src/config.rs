@@ -150,7 +150,7 @@ mod tests {
     fn reads_keys_and_reports_bad_lines() {
         let c = Config::parse("roots = ['C:\\Windows']\n[keys]\nfiles = 'alt-f'\nplace = ''\nopen = 'nope'\nfoo = 'ctrl-a'\n");
         assert_eq!(c.label(Action::Files), "Alt+F");
-        assert_eq!((c.label(Action::Open), c.label(Action::Edit), c.label(Action::Place)), ("Ctrl+O".into(), "Ctrl+X E".into(), String::new()));
+        assert_eq!((c.label(Action::Open), c.label(Action::Rescan), c.label(Action::Place)), ("Ctrl+O".into(), "Ctrl+X R".into(), String::new()));
         assert_eq!(c.problems.len(), 2);
         assert!(!Config::parse("roots = [").problems.is_empty());
         assert!(Config::parse(DEFAULT).problems.is_empty());
@@ -162,6 +162,6 @@ mod tests {
         let no = |a, k| c.refuse(a, Chord::parse(k).unwrap()).is_some();
         assert!(no(Action::Files, "a") && no(Action::Files, "enter") && no(Action::Files, "ctrl-g") && no(Action::Files, "menu f"));
         assert!(!no(Action::Files, "ctrl-p") && !no(Action::Files, "esc f") && !no(Action::Files, "alt-c"));
-        assert!(no(Action::Edit, "menu l") && !no(Action::Edit, "menu x") && !no(Action::Edit, "ctrl-e") && no(Action::Menu, "menu x"));
+        assert!(no(Action::Rescan, "menu h") && !no(Action::Rescan, "menu x") && !no(Action::Rescan, "ctrl-e") && no(Action::Menu, "menu x"));
     }
 }

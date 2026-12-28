@@ -7,7 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::app::{App, Capture, Click, Page, Place, title, where_label};
+use crate::app::{App, Capture, Click, Elsewhere, Page, Place, title, where_label};
 use crate::keys::{ACTIONS, Action, Before};
 use crate::search::lit_in_name;
 use crate::sys;
@@ -86,10 +86,23 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     let body = Rect { y: 2, height: a.height - 3, ..a };
     let with_preview = app.show_preview && a.width >= 80;
     let list_w = if with_preview { a.width * 11 / 20 } else { a.width };
-    draw_list(f, app, Rect { width: list_w, ..body });
+    let mut list = Rect { width: list_w, ..body };
+    let mut preview = Rect { x: list_w, width: a.width - list_w, ..body };
+    if !app.marks.is_empty() && body.height >= 7 {
+        let height = (app.marks.len() as u16).min(body.height / 3) + 2;
+        if with_preview {
+            draw_marks(f, app, Rect { height, ..preview });
+            preview.y += height;
+            preview.height -= height;
+        } else {
+            list.height -= height;
+            draw_marks(f, app, Rect { y: list.bottom(), height, ..list });
+        }
+    }
+    draw_list(f, app, list);
     app.preview_area = Rect::default();
     if with_preview {
-        draw_preview(f, app, Rect { x: list_w, width: a.width - list_w, ..body });
+        draw_preview(f, app, preview);
     }
     draw_keybar(f, app, Rect { y: a.height - 1, height: 1, ..a });
     match app.page {
@@ -110,31 +123,57 @@ fn tab(text: String, on: bool) -> Span<'static> {
     Span::styled(format!(" {text} "), if on { bold(INK).bg(GREEN) } else { st(FG) })
 }
 
+/// The name was not in the chosen place, but it is here.
+fn found_tab(text: String) -> Span<'static> {
+    Span::styled(format!(" {text} "), bold(YELLOW))
+}
+
 fn draw_tabs(f: &mut Frame, app: &mut App, r: Rect) {
     fill(f, r, BAR_BG);
-    let mut x = put(f, r.x, r.y, r.width, vec![Span::styled(" vefind ", bold(INK).bg(BLUE))]) + 1;
-    for (action, name, on) in [(Action::Folders, "Folders", !app.files), (Action::Files, "Files", app.files)] {
+    let tabs = [(Action::Folders, "Folders", !app.files), (Action::Files, "Files", app.files)];
+    let places = app.places();
+    let names: Vec<String> = places.iter().map(|p| app.place_name(p)).collect();
+    let app_name = " vefind ";
+    let search = "Search ";
+    let place_key = app.cfg.label(Action::Place);
+    let hidden = "Hidden";
+
+    let tabs_w: usize = tabs.iter().map(|(a, name, _)| name.len() + app.cfg.label(*a).width() + 4).sum();
+    let places_w = names.iter().map(|n| n.len() + 2).sum::<usize>() + hidden.len() + 4;
+    let width = usize::from(r.width);
+    let with_name = tabs_w + places_w + app_name.len() < width;
+    let head_w = search.len() + place_key.width() + 1;
+    let with_head = with_name && tabs_w + places_w + app_name.len() + 1 + head_w < width;
+
+    let mut x = r.x;
+    if with_name || tabs_w + places_w > width {
+        x = put(f, x, r.y, r.width, vec![Span::styled(app_name, bold(INK).bg(BLUE))]) + 1;
+    }
+    for (action, name, on) in tabs {
         let key = Span::styled(format!("{} ", app.cfg.label(action)), if on { st(INK).bg(GREEN) } else { st(BLUE) });
         x = button(f, app, x, r, vec![tab(name.into(), on), key], Click::Do(action)) + 1;
     }
-    let head = vec![Span::styled("Search ", st(DIM)), Span::styled(app.cfg.label(Action::Place), st(BLUE))];
-    let places = app.places();
-    let names: Vec<String> = places.iter().map(|p| app.place_name(p)).collect();
-    let width = head.iter().map(|s| s.width()).sum::<usize>() + names.iter().map(|n| n.len() + 2).sum::<usize>() + 2;
-    let Some(start) = r.right().checked_sub(width as u16).filter(|s| *s > x) else { return };
-    x = button(f, app, start, r, head, Click::Do(Action::Place)) + 1;
+    let needed = places_w + if with_head { head_w } else { 0 };
+    let Some(start) = r.right().checked_sub(needed as u16).filter(|s| *s + 1 >= x) else { return };
+    x = start;
+    if with_head {
+        let head = vec![Span::styled(search, st(DIM)), Span::styled(place_key, st(BLUE))];
+        x = button(f, app, x, r, head, Click::Do(Action::Place)) + 1;
+    }
     for (i, name) in names.into_iter().enumerate() {
-        let has_it = app.found_on.is_some_and(|c| name.starts_with(c));
-        let label = if has_it { Span::styled(format!(" {name} "), bold(YELLOW)) } else { tab(name, places[i] == app.place) };
+        let has_it = matches!(app.found_on, Some(Elsewhere::Drive(letter)) if name.starts_with(letter));
+        let label = if has_it { found_tab(name) } else { tab(name, places[i] == app.place) };
         x = button(f, app, x, r, vec![label], Click::Place(i));
     }
+    let label = if app.found_on == Some(Elsewhere::Hidden) { found_tab(hidden.into()) } else { tab(hidden.into(), app.show_all) };
+    button(f, app, x + 1, r, vec![label], Click::Do(Action::ShowAll));
 }
 
 fn draw_input(f: &mut Frame, app: &mut App, r: Rect) {
     fill(f, r, INPUT_BG);
     let unit = if app.inside.is_some() { "item" } else if app.files { "file" } else { "folder" };
     let mut info = format!("{} {unit}{}", thousands(app.found.total), if app.found.total == 1 { "" } else { "s" });
-    if app.is_loading() {
+    if app.is_loading() || app.is_looking_elsewhere() {
         info += " · updating…";
     }
     if app.show_all {
@@ -168,10 +207,7 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
         head.push(Span::styled(format!("{} ", fit_end(&place, usize::from(area.width).saturating_sub(title(app).len() + 8))), st(if app.found_on.is_some() { YELLOW } else { DIM })));
     }
     let n = app.found.hits.len();
-    let mut foot = if n == 0 { String::new() } else { format!(" {}/{} ", app.sel + 1, thousands(app.found.total)) };
-    if !app.marks.is_empty() {
-        foot = format!(" {} selected ·{foot}", app.marks.len());
-    }
+    let foot = if n == 0 { String::new() } else { format!(" {}/{} ", app.sel + 1, thousands(app.found.total)) };
     let inner = panel(f, area, GREEN, head, foot);
     app.list_area = inner;
     let rows = usize::from(inner.height);
@@ -200,8 +236,9 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
             fill(f, Rect { y, height: 1, ..inner }, SEL_BG);
         }
         let path = app.lists().path(item);
-        let marked = app.marks.contains(&path);
-        put(f, inner.x, y, 1, vec![Span::styled(if marked { "●" } else { " " }, st(YELLOW))]);
+        let marked = app.marks.iter().any(|m| m.path == path);
+        put(f, inner.x, y, 1, vec![if marked { Span::styled("●", st(YELLOW)) } else { Span::styled("○", st(BORDER)) }]);
+        app.clicks.push((Rect { x: inner.x, y, width: 2, height: 1 }, Click::Mark(app.top + k)));
         let name = app.lists().name(item);
         let lit = lit_in_name(&app.query, name);
         let normal = if selected { bold(BRIGHT) } else if item.is_file() { st(FG) } else { st(BLUE) };
@@ -230,6 +267,19 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
+/// The selected rows, also those of other searches.
+fn draw_marks(f: &mut Frame, app: &mut App, area: Rect) {
+    let n = app.marks.len();
+    let rows = usize::from(area.height) - 2;
+    let foot = if n > rows { format!(" {} more ", n - rows) } else { String::new() };
+    let inner = panel(f, area, YELLOW, vec![Span::styled(format!(" Selected ({n}) "), bold(YELLOW))], foot);
+    for (y, i) in (inner.y..).zip(n - rows.min(n)..n) {
+        let path = fit_end(&sys::short(&app.marks[i].path), usize::from(inner.width).saturating_sub(3));
+        put(f, inner.x, y, inner.width, vec![Span::styled("● ", st(YELLOW)), Span::styled(path, st(FG))]);
+        app.clicks.push((Rect { y, height: 1, ..inner }, Click::Unmark(i)));
+    }
+}
+
 fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
     let ready = app.preview.as_ref().filter(|(p, _)| app.selected().as_ref() == Some(p));
     let Some((path, p)) = ready else {
@@ -252,18 +302,44 @@ fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
     app.preview_area = inner;
 }
 
+/// What `Action::OpenOther` does with the picked rows.
+fn other_way(app: &App) -> String {
+    let program = std::path::Path::new(&app.cfg.editor).file_stem().unwrap_or_default().to_string_lossy();
+    let editor = if program == "code" { "VS Code" } else { &program };
+    let picked = app.picked();
+    match (picked.iter().any(|m| m.is_file), picked.iter().any(|m| !m.is_file)) {
+        (true, true) => format!("{editor} / Explorer"),
+        (true, false) => "show in Explorer".into(),
+        _ => editor.into(),
+    }
+}
+
 fn draw_keybar(f: &mut Frame, app: &mut App, r: Rect) {
     fill(f, r, BAR_BG);
     if !app.toast.is_empty() {
         put(f, r.x + 1, r.y, r.width - 1, vec![Span::styled(app.toast.clone(), bold(YELLOW))]);
         return;
     }
-    let file = app.selected_item().is_some_and(|i| i.is_file());
-    let mut hints = vec![(Action::Accept, if file { "insert path" } else { "go there" }), (Action::Open, "open")];
-    if !file {
-        hints.push((Action::Into, "look inside"));
+    let other = other_way(app);
+    let selected = app.marks.len();
+    let enter = if app.goes_there() { "go there" } else if selected > 1 { "insert paths" } else { "insert path" };
+    let open = [(Action::Open, "open"), (Action::OpenOther, other.as_str())];
+    let mut hints = vec![];
+    if selected > 0 {
+        hints.extend([(Action::Accept, enter), (Action::Quit, "unselect")]);
+        hints.extend(open);
+        hints.extend([(Action::Copy, "copy"), (Action::Mark, "select")]);
+    } else if let Some(item) = app.selected_item() {
+        hints.push((Action::Accept, enter));
+        hints.extend(open);
+        hints.extend([(Action::Mark, "select"), (Action::Copy, "copy")]);
+        if !item.is_file() {
+            hints.push((Action::Into, "look inside"));
+        }
+        hints.extend([(Action::Back, "up"), (Action::Place, "next place")]);
+    } else {
+        hints.extend([(Action::Place, "next place"), (Action::ClearQuery, "clear"), (Action::Quit, "close")]);
     }
-    hints.extend([(Action::Place, "next place"), (Action::Back, "up"), (Action::Mark, "select")]);
     if app.inside.is_some() {
         hints.insert(0, (Action::Start, "back to the list"));
     }
@@ -272,9 +348,15 @@ fn draw_keybar(f: &mut Frame, app: &mut App, r: Rect) {
     put(f, end, r.y, r.width, vec![Span::styled(keys, bold(YELLOW))]);
     app.clicks.push((Rect { x: end, y: r.y, width: r.right() - end, height: 1 }, Click::Do(Action::Menu)));
     let mut x = r.x + 1;
+    if selected > 0 {
+        x = put(f, x, r.y, r.width - 1, vec![Span::styled(format!("{selected} selected"), bold(YELLOW))]) + 3;
+    }
     for (a, text) in hints {
         let key = app.cfg.label(a);
-        let w = (key.width() + 1 + text.len()) as u16;
+        if key.is_empty() {
+            continue;
+        }
+        let w = (key.width() + 1 + text.width()) as u16;
         if x + w + 2 > end {
             break;
         }

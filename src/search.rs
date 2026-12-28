@@ -395,6 +395,7 @@ impl Found {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct Scope {
     pub kind: Kind,
     /// The searched folders themselves can be picked too.

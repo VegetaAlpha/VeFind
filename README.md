@@ -18,14 +18,17 @@ you change the place.
 
 | Press or type | Searches |
 |---|---|
-| `Tab` | the next place |
-| `Shift+Tab` | the place before; from `everywhere` that is the last drive |
+| `Ctrl+D`, or click a place | the next place, or that one |
 | `m: rocket` | only drive M |
 | `.\ main` | only the current folder and everything below it |
 | `Backspace` in the empty box | everywhere again |
 
-Often you don't need any of this: when no name matches everywhere, vefind looks in the saved lists of the
-other drives and shows the first drive that has it. A drive has a saved list after you searched it once.
+Often you don't need any of this. When no name matches, vefind looks further by itself and says where it
+found the name:
+
+1. hidden and git-ignored names in the current folder,
+2. the other drives; a drive has a saved list after you searched it once,
+3. hidden and git-ignored names in the other usual folders.
 
 "Everywhere" is the list `roots` in the config: your home folder and `C:\projects`. When the current
 folder is on a drive that is not in the list (a network drive such as `M:`), it means that drive.
@@ -37,25 +40,37 @@ folder is on a drive that is not in the list (a network drive such as `M:`), it 
 | go to the folder, or put the file path on the command line | `Enter` |
 | put the path on the command line, also for a folder | `Ctrl+Y` |
 | open it: a folder in Explorer, a text file in the editor, a picture or PDF in its own app | `Ctrl+O` |
+| open it the other way: a folder in the editor (VS Code), a file shown in its folder in Explorer | `Ctrl+L` |
+| copy the path | `Ctrl+C` |
+| select several rows | `Tab` (and go down), `Shift+Tab` (and go up), or click the `○` |
 | look inside the folder / go up one folder / back to the list | `→` / `←` / `Ctrl+R` |
-| select several rows, then do any of this with all of them | `Shift+↓` / `Shift+↑` |
 | scroll the preview | `Shift+PgUp` / `Shift+PgDn`, or the wheel |
 
-Everything else is in the menu. Press `Ctrl+X`, then one letter:
+Selected rows stay when you search something else, so files and folders from different places can be
+taken together. They are listed under `Selected`; click one there to take it out. Then `Enter`, `Ctrl+O`,
+`Ctrl+L` and `Ctrl+C` work with all of them. `Esc` unselects everything, `Esc` again closes vefind.
+
+Press `Ctrl+X`, then one letter, for the rest:
 
 | Letter | Does |
 |---|---|
-| `E` | open the file or folder in the editor (VS Code) |
-| `L` | show where it is in Explorer |
-| `C` | copy the path |
-| `H` | also find hidden and git-ignored names |
-| `V` | hide or show the preview |
-| `U` | unselect everything |
+| `H` | show or hide hidden and git-ignored names |
+| `V` | show or hide the preview |
 | `R` | read the disk again |
 | `K` | change keys |
 
 The mouse works too: click, double click = Enter, wheel, the tabs, the places and the hints at the bottom.
 Programs (`.exe`, `.msi`, `.lnk`…) are never started, only shown in Explorer.
+
+## Hidden and git-ignored names
+
+They are left out of the normal list, and so is `node_modules` (`skip` in the config). When no other name
+matches they are searched anyway, see above. To list all of them, click `Hidden` at the top or press
+`Ctrl+X`, then `H`. Only what is inside `.git` never shows.
+
+They have a list of their own, which is about eight times as big as the normal one. vefind reads it once in
+the background. A search that finds nothing reads it again only when it is older than an hour;
+switching `Hidden` on always brings it up to date.
 
 If something is already typed at the prompt (`code `), Enter adds the path instead of leaving the folder.
 

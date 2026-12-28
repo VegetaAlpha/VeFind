@@ -47,7 +47,7 @@ vefind: find files and folders fast
   --claude                 copy @path for Claude / Codex instead
   --cwd FOLDER             use this folder as \"here\"
   --only-here              nothing outside that folder
-  --all                    with read, list: also hidden and git-ignored names
+  --all                    with read, list, bench: also hidden and git-ignored names
   --again                  with read: every folder, also those that did not change
   --snapshot WxH           draw one frame as text (for tests)
   --keys TEXT              with --snapshot: press these first, e.g. \"rocket<down>\"";
@@ -156,9 +156,9 @@ fn list(cfg: &Config, args: &Args, here: &Path) -> Result<()> {
     Ok(())
 }
 
-fn bench(cfg: &Config, words: &[String], here: &Path) -> Result<()> {
+fn bench(cfg: &Config, words: &[String], here: &Path, all: bool) -> Result<()> {
     let t = Instant::now();
-    let ix = list_for(cfg, here, false)?;
+    let ix = list_for(cfg, here, all)?;
     println!("{:7.1} ms  open the list: {} folders, {} files", t.elapsed().as_secs_f64() * 1000.0, ix.dirs.len(), ix.files.len());
     println!("Search, best and usual time:");
     let mut lists = Lists::default();
@@ -240,7 +240,7 @@ fn main() -> Result<()> {
             let drive = args.words.get(1).map(|d| std::path::absolute(d.trim_end_matches('\\').to_string() + "\\").map(|p| sys::drive_of(&p))).transpose()?;
             return lists::read(&lists::everywhere(&cfg, drive.as_deref(), args.all), &cfg.skip, args.again, |line| println!("{line}"));
         }
-        Some("bench") => return bench(&cfg, &args.words[1..], &here),
+        Some("bench") => return bench(&cfg, &args.words[1..], &here, args.all),
         _ => {}
     }
     let files = wants_files(args.words.first())?;

@@ -23,6 +23,9 @@ const AT_ONCE: Duration = Duration::from_millis(50);
 /// Reading the current folder on another drive stops after this; the list of the drive has it too.
 const HERE_LIMIT: Duration = Duration::from_secs(10);
 const KEEP_LISTS: Duration = Duration::from_secs(30 * 24 * 3600);
+/// A search that finds no name looks in the hidden names too. That alone reads them again only after this:
+/// it is ten times the work of the usual list.
+const HIDDEN_AGE: Duration = Duration::from_secs(3600);
 
 fn now() -> Duration {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
@@ -95,6 +98,8 @@ pub fn saved(source: &Source, skip: &[String]) -> Option<(Index, Saved)> {
 pub enum Which {
     All,
     Here,
+    /// The usual folders with hidden and git-ignored names.
+    Hidden,
 }
 
 struct Work {
@@ -120,6 +125,24 @@ pub fn start(source: Source, here: Option<Source>, again: bool, skip: &[String],
     let work = work(Which::All, source, Some(first));
     std::thread::spawn(move || if work.source.depth == 1 { work.read_disk(Duration::MAX) } else { work.follow_reader(again) });
     at_once.recv_timeout(AT_ONCE).ok()
+}
+
+/// Sends the list with hidden names as `Msg::List`, for as long as the list from `start` is shown.
+pub fn follow_hidden(cfg: &Config, now: &Arc<AtomicU64>, tx: &Sender<Msg>) {
+    let source = everywhere(cfg, None, true);
+    let work = Work { which: Which::Hidden, source, skip: cfg.skip.clone(), job: now.load(SeqCst), now: now.clone(), tx: tx.clone(), first: None };
+    std::thread::spawn(move || work.follow_reader(false));
+}
+
+/// Reads the hidden names once, so a search that needs them later has a list. The usual list goes first.
+pub fn prepare_hidden(cfg: &Config) {
+    let (usual, hidden, skip) = (everywhere(cfg, None, false), everywhere(cfg, None, true), cfg.skip.clone());
+    std::thread::spawn(move || {
+        let is_complete = |s: &Source| saved(s, &skip).is_some_and(|s| s.1.complete);
+        if is_complete(&usual) && !is_complete(&hidden) && !is_being_read(&name_of(&hidden, &skip)) {
+            let _ = start_reader(&hidden, false, true);
+        }
+    });
 }
 
 impl Work {
@@ -152,10 +175,11 @@ impl Work {
     fn follow_reader(mut self, again: bool) {
         let name = name_of(&self.source, &self.skip);
         let saved = saved(&self.source, &self.skip);
-        let new_enough = |s: &Saved| s.complete && now().saturating_sub(s.began) < s.took * 10 + Duration::from_secs(5);
+        let at_least = if self.which == Which::Hidden { HIDDEN_AGE } else { Duration::from_secs(5) };
+        let new_enough = |s: &Saved| s.complete && now().saturating_sub(s.began) < s.took * 10 + at_least;
         let read = again || !saved.as_ref().is_some_and(|s| new_enough(&s.1));
         let mut seen = files_of(&name).pop();
-        let mut reader = if read { start_reader(&self.source, again).ok() } else { None };
+        let mut reader = if read { start_reader(&self.source, again, self.which == Which::Hidden).ok() } else { None };
         if let Some((ix, _)) = saved {
             self.give(ix, !read);
         }
@@ -184,13 +208,14 @@ impl Work {
     }
 }
 
-fn start_reader(source: &Source, again: bool) -> Result<std::process::Child> {
+/// `quietly`: nobody asked for it, so every other program goes first.
+fn start_reader(source: &Source, again: bool, quietly: bool) -> Result<std::process::Child> {
     anyhow::ensure!(!cfg!(test), "a test must not start itself again");
     let mut args = vec![OsStr::new("read")];
     args.extend(source.roots.first().filter(|r| sys::is_drive(r)).map(|r| r.as_os_str()));
     args.extend(source.all.then_some(OsStr::new("--all")));
     args.extend(again.then_some(OsStr::new("--again")));
-    sys::start_self(&args)
+    sys::start_self(&args, quietly)
 }
 
 fn lock_of(name: &str) -> Option<File> {

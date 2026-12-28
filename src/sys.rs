@@ -19,7 +19,7 @@ use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
 use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetFileAttributesExW, GetFileExInfoStandard, GetLogicalDrives, WIN32_FILE_ATTRIBUTE_DATA};
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows_sys::Win32::System::Console::{GetConsoleMode, GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleMode, WriteConsoleW};
-use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
+use windows_sys::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
 use windows_sys::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -102,13 +102,14 @@ pub fn go_first() {
 
 /// Starts vefind once more, on its own. It must not hold on to our output: PowerShell waits
 /// until everybody has closed it.
-pub fn start_self(args: &[&OsStr]) -> Result<Child> {
+pub fn start_self(args: &[&OsStr], quietly: bool) -> Result<Child> {
     for id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
         unsafe { SetHandleInformation(GetStdHandle(id), HANDLE_FLAG_INHERIT, 0) };
     }
     let exe = std::env::current_exe().context("where is vefind.exe?")?;
     let mut command = Command::new(exe);
-    command.args(args).creation_flags(CREATE_NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let priority = if quietly { BELOW_NORMAL_PRIORITY_CLASS } else { 0 };
+    command.args(args).creation_flags(CREATE_NO_WINDOW | priority).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     command.spawn().context("can't start vefind")
 }
 
