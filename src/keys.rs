@@ -37,7 +37,7 @@ pub enum Action {
 pub const ACTIONS: [(Action, &str, &str, &str); 27] = [
     (Action::Files, "files", "ctrl-t", "Find a file"),
     (Action::Folders, "folders", "ctrl-g", "Find a folder"),
-    (Action::History, "history", "ctrl-r", "Find a command typed before"),
+    (Action::History, "history", "ctrl-r", "In PowerShell: find a command typed before"),
     (Action::Place, "place", "ctrl-d", "Search the next place: only here, then each drive"),
     (Action::Menu, "menu", "ctrl-x", "More: then one letter"),
     (Action::Accept, "accept", "enter", "Go to the folder / put the file path on the command line"),

@@ -2,6 +2,7 @@
 
 mod app;
 mod column;
+mod command_list;
 mod config;
 mod fold;
 mod highlight;
@@ -27,8 +28,10 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use ratatui::backend::{CrosstermBackend, TestBackend};
 
-use app::{App, Outcome, Target, What};
+use app::{App, Outcome, Target};
+use command_list::Picked;
 use config::Config;
+use history::History;
 use index::{Index, Item};
 use keys::LAUNCH;
 use search::{Kind, Lists, Query, Scope, search};
@@ -38,7 +41,7 @@ vefind: find files and folders fast
 
   vefind folders           find a folder (this is what `vefind` alone does)
   vefind files             find a file
-  vefind history           find a command that was typed in PowerShell
+  vefind history [WORDS]   find a command that was typed in PowerShell, below the command line
   vefind find WHAT WORDS   print the best matches, without the screen
   vefind list WHAT         print everything it knows, one path per line
   vefind read [DRIVE]      bring the saved list up to date; vefind starts this itself
@@ -67,12 +70,6 @@ struct Args {
     history: Option<PathBuf>,
     snapshot: Option<(u16, u16)>,
     keys: String,
-}
-
-impl Args {
-    fn history_file(&self) -> PathBuf {
-        self.history.clone().unwrap_or_else(sys::history_file)
-    }
 }
 
 fn parse_args() -> Result<Args> {
@@ -108,12 +105,12 @@ fn parse_args() -> Result<Args> {
     Ok(a)
 }
 
-fn what(word: Option<&String>) -> Result<What> {
+/// `true` for files.
+fn wants_files(word: Option<&String>) -> Result<bool> {
     match word.map(String::as_str) {
-        None | Some("folders") => Ok(What::Folders),
-        Some("files") => Ok(What::Files),
-        Some("history") => Ok(What::Commands),
-        Some(w) => bail!("unknown: {w}. Use files, folders or history"),
+        None | Some("folders") => Ok(false),
+        Some("files") => Ok(true),
+        Some(w) => bail!("unknown: {w}. Use files or folders"),
     }
 }
 
@@ -132,13 +129,13 @@ fn setup() -> Result<()> {
 }
 
 fn find(cfg: Config, args: &Args, here: PathBuf) -> Result<()> {
-    let mut app = App::new(cfg, what(args.words.get(1))?, vec![here], Target::Shell { insert: true }, args.history_file());
+    let mut app = App::new(cfg, wants_files(args.words.get(1))?, vec![here], Target::Shell { insert: true });
     app.only_here(args.only_here);
     app.ask(args.words[2.min(args.words.len())..].join(" "));
     app.settle();
     let mut out = std::io::stdout().lock();
     for h in app.found.hits.iter().take(20) {
-        writeln!(out, "{}", app.text_of(h.item))?;
+        writeln!(out, "{}", app.lists().path(h.item))?;
     }
     Ok(())
 }
@@ -153,10 +150,7 @@ fn list_for(cfg: &Config, here: &Path, all: bool) -> Result<Index> {
 }
 
 fn list(cfg: &Config, args: &Args, here: &Path) -> Result<()> {
-    let files = match what(args.words.get(1))? {
-        What::Commands => bail!("vefind list: use files or folders"),
-        what => what == What::Files,
-    };
+    let files = wants_files(args.words.get(1))?;
     let ix = list_for(cfg, here, args.all)?;
     let below = ix.below(&[here.to_path_buf()]);
     let table = if files { &ix.files } else { &ix.dirs };
@@ -220,7 +214,6 @@ fn finish(outcome: Outcome, claude: bool) -> Result<()> {
         Outcome::Nothing => return Ok(()),
         Outcome::Go(p) => ("cd", vec![p]),
         Outcome::Insert(p) => ("insert", p),
-        Outcome::Command(c) => ("command", vec![c]),
     };
     if claude {
         let text = paths.join(" ");
@@ -229,6 +222,19 @@ fn finish(outcome: Outcome, claude: bool) -> Result<()> {
     let mut out = std::io::stdout().lock();
     writeln!(out, "{what}")?;
     paths.iter().try_for_each(|p| writeln!(out, "{p}"))?;
+    Ok(())
+}
+
+/// The words come from the command line, or from PowerShell what is typed there already.
+fn history(cfg: Config, args: &Args) -> Result<()> {
+    let words = std::env::var("VEFIND_LINE").unwrap_or_else(|_| args.words[1..].join(" "));
+    let file = args.history.clone().unwrap_or_else(sys::history_file);
+    let (what, text) = match command_list::run(cfg, History::load(&file), words)? {
+        Picked::Nothing => return Ok(()),
+        Picked::Command(command) => ("command", command),
+        Picked::Other(action) => ("open", action.name().to_string()),
+    };
+    println!("{what}\n{text}");
     Ok(())
 }
 
@@ -255,17 +261,15 @@ fn main() -> Result<()> {
             let drive = args.words.get(1).map(|d| std::path::absolute(d.trim_end_matches('\\').to_string() + "\\").map(|p| sys::drive_of(&p))).transpose()?;
             return lists::read(&lists::everywhere(&cfg, drive.as_deref(), args.all), &cfg.skip, args.again, |line| println!("{line}"));
         }
+        Some("history") => return history(cfg, &args),
         Some("bench") => return bench(&cfg, &args.words[1..], &here, args.all),
         _ => {}
     }
-    let what = what(args.words.first())?;
+    let files = wants_files(args.words.first())?;
     let here = if args.claude && args.cwd.is_none() { session::folders() } else { vec![here] };
     let target = if args.claude { Target::Claude } else { Target::Shell { insert: args.insert } };
-    let mut app = App::new(cfg, what, here, target, args.history_file());
+    let mut app = App::new(cfg, files, here, target);
     app.only_here(args.only_here);
-    if what == What::Commands {
-        app.ask(std::env::var("VEFIND_LINE").unwrap_or_default());
-    }
     if let Some(size) = args.snapshot {
         return snapshot(&mut app, size, &args.keys);
     }

@@ -31,17 +31,9 @@ function global:Invoke-Vefind([string] $What) {
     [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref] $line, [ref] $cursor)
     $arguments = @($What)
     if ($line.Trim()) { $arguments += '--insert' }
-    $history = (Get-PSReadLineOption).HistorySavePath
-    if ($history) { $arguments += '--history', $history }
-    if ($What -eq 'history') { $env:VEFIND_LINE = $line }
-    try { $out = @(Read-Vefind $arguments) } finally { $env:VEFIND_LINE = $null }
+    $out = @(Read-Vefind $arguments)
     [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
     if ($out.Count -lt 2) { return }
-
-    if ($out[0] -eq 'command') {
-        [Microsoft.PowerShell.PSConsoleReadLine]::Replace(0, $line.Length, ($out[1..($out.Count - 1)] -join "`n"))
-        return
-    }
 
     $paths = ($out[1..($out.Count - 1)] | ForEach-Object { "'" + ($_ -replace "'", "''") + "'" }) -join ' '
     if ($out[0] -eq 'cd') {
@@ -51,6 +43,26 @@ function global:Invoke-Vefind([string] $What) {
     } else {
         [Microsoft.PowerShell.PSConsoleReadLine]::Insert("$paths ")
     }
+}
+
+# The list opens below the prompt. The window may scroll for it, so the prompt is drawn where it is then.
+function global:Invoke-VefindHistory {
+    $line = $null; $cursor = $null
+    [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref] $line, [ref] $cursor)
+    [Microsoft.PowerShell.PSConsoleReadLine]::SetCursorPosition(0)
+    $options = Get-PSReadLineOption
+    $arguments = @('history')
+    if ($options.HistorySavePath) { $arguments += '--history', $options.HistorySavePath }
+    $env:VEFIND_LINE = $line
+    try { $out = @(Read-Vefind $arguments) } finally { $env:VEFIND_LINE = $null }
+    [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt($null, [Console]::CursorTop - $options.ExtraPromptLineCount)
+
+    if ($out.Count -ge 2 -and $out[0] -eq 'command') {
+        [Microsoft.PowerShell.PSConsoleReadLine]::Replace(0, $line.Length, ($out[1..($out.Count - 1)] -join "`n"))
+        return
+    }
+    [Microsoft.PowerShell.PSConsoleReadLine]::SetCursorPosition($cursor)
+    if ($out.Count -ge 2 -and $out[0] -eq 'open') { Invoke-Vefind $out[1] }
 }
 
 function global:vefind {
@@ -95,7 +107,8 @@ fn powershell(cfg: &Config, exe: &Path) -> String {
     let mut s = POWERSHELL.replace("'@EXE@'", &quote(exe.display().to_string())).replace("@CHORDS@", &chords);
     for (chord, action) in keys {
         let (name, what) = (action.name(), describe(action));
-        s += &format!("Set-PSReadLineKeyHandler -Chord {chord} -BriefDescription 'vefind {name}' -Description 'vefind: {what}' -ScriptBlock {{ Invoke-Vefind '{name}' }}\n");
+        let run = if action == Action::History { "Invoke-VefindHistory".into() } else { format!("Invoke-Vefind '{name}'") };
+        s += &format!("Set-PSReadLineKeyHandler -Chord {chord} -BriefDescription 'vefind {name}' -Description 'vefind: {what}' -ScriptBlock {{ {run} }}\n");
     }
     s.replace('\n', "\r\n")
 }

@@ -7,42 +7,42 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::app::{App, Capture, Click, Elsewhere, Page, Place, What, title, where_label};
+use crate::app::{App, Capture, Click, Elsewhere, Page, Place, title, where_label};
 use crate::keys::{ACTIONS, Action, Before};
 use crate::search::{Query, lit_in_name};
 use crate::sys;
 
 const BORDER: Color = Color::Rgb(0x5f, 0x66, 0x73);
-const GREEN: Color = Color::Rgb(0x7e, 0xc6, 0x99);
+pub const GREEN: Color = Color::Rgb(0x7e, 0xc6, 0x99);
 pub const DIM: Color = Color::Rgb(0x8f, 0x95, 0xa1);
-const FAINT: Color = Color::Rgb(0x6e, 0x74, 0x80);
+pub const FAINT: Color = Color::Rgb(0x6e, 0x74, 0x80);
 pub const FG: Color = Color::Rgb(0xd4, 0xd7, 0xdd);
 const INK: Color = Color::Rgb(0x12, 0x13, 0x16);
-const BRIGHT: Color = Color::Rgb(0xf2, 0xf4, 0xf8);
+pub const BRIGHT: Color = Color::Rgb(0xf2, 0xf4, 0xf8);
 pub const BLUE: Color = Color::Rgb(0x61, 0xaf, 0xef);
-const YELLOW: Color = Color::Rgb(0xe5, 0xc0, 0x7b);
-const BAR_BG: Color = Color::Rgb(0x22, 0x24, 0x2a);
+pub const YELLOW: Color = Color::Rgb(0xe5, 0xc0, 0x7b);
+pub const BAR_BG: Color = Color::Rgb(0x22, 0x24, 0x2a);
 const POP_BG: Color = Color::Rgb(0x20, 0x22, 0x27);
-const INPUT_BG: Color = Color::Rgb(0x2a, 0x2d, 0x34);
-const SEL_BG: Color = Color::Rgb(0x2f, 0x41, 0x70);
+pub const INPUT_BG: Color = Color::Rgb(0x2a, 0x2d, 0x34);
+pub const SEL_BG: Color = Color::Rgb(0x2f, 0x41, 0x70);
 
-fn st(c: Color) -> Style {
+pub fn st(c: Color) -> Style {
     Style::new().fg(c)
 }
 
-fn bold(c: Color) -> Style {
+pub fn bold(c: Color) -> Style {
     st(c).add_modifier(Modifier::BOLD)
 }
 
-fn put(f: &mut Frame, x: u16, y: u16, room: u16, spans: Vec<Span>) -> u16 {
+pub fn put(f: &mut Frame, x: u16, y: u16, room: u16, spans: Vec<Span>) -> u16 {
     f.buffer_mut().set_line(x, y, &Line::from(spans), room).0
 }
 
-fn fill(f: &mut Frame, r: Rect, bg: Color) {
+pub fn fill(f: &mut Frame, r: Rect, bg: Color) {
     f.buffer_mut().set_style(r, Style::new().bg(bg));
 }
 
-fn thousands(n: usize) -> String {
+pub fn thousands(n: usize) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
@@ -55,7 +55,7 @@ fn thousands(n: usize) -> String {
 }
 
 /// Keeps the end of a path: `…\web-projects`.
-fn fit_end(s: &str, room: usize) -> String {
+pub fn fit_end(s: &str, room: usize) -> String {
     if s.width() <= room {
         return s.to_string();
     }
@@ -130,7 +130,7 @@ fn found_tab(text: String) -> Span<'static> {
 
 fn draw_tabs(f: &mut Frame, app: &mut App, r: Rect) {
     fill(f, r, BAR_BG);
-    let mut tabs = vec![(Action::Folders, "Folders", What::Folders), (Action::Files, "Files", What::Files), (Action::History, "History", What::Commands)];
+    let tabs = [(Action::Folders, "Folders", !app.files), (Action::Files, "Files", app.files)];
     let places = app.places();
     let names: Vec<String> = places.iter().map(|p| app.place_name(p)).collect();
     let app_name = " vefind ";
@@ -140,12 +140,7 @@ fn draw_tabs(f: &mut Frame, app: &mut App, r: Rect) {
 
     let width = usize::from(r.width);
     let places_w = names.iter().map(|n| n.len() + 2).sum::<usize>() + hidden.len() + 4;
-    let width_of = |(a, name, _): &(Action, &str, What)| name.len() + app.cfg.label(*a).width() + 4;
-    let mut tabs_w: usize = tabs.iter().map(width_of).sum();
-    // The places are more useful than one more tab.
-    if !app.has_history() || (!app.is_history() && tabs_w + places_w > width) {
-        tabs_w -= tabs.pop().map_or(0, |t| width_of(&t));
-    }
+    let tabs_w: usize = tabs.iter().map(|(a, name, _)| name.len() + app.cfg.label(*a).width() + 4).sum();
     let with_name = tabs_w + places_w + app_name.len() < width;
     let head_w = search.len() + place_key.width() + 1;
     let with_head = with_name && tabs_w + places_w + app_name.len() + 1 + head_w < width;
@@ -154,13 +149,9 @@ fn draw_tabs(f: &mut Frame, app: &mut App, r: Rect) {
     if with_name || tabs_w + places_w > width {
         x = put(f, x, r.y, r.width, vec![Span::styled(app_name, bold(INK).bg(BLUE))]) + 1;
     }
-    for (action, name, what) in tabs {
-        let on = app.what == what;
+    for (action, name, on) in tabs {
         let key = Span::styled(format!("{} ", app.cfg.label(action)), if on { st(INK).bg(GREEN) } else { st(BLUE) });
         x = button(f, app, x, r, vec![tab(name.into(), on), key], Click::Do(action)) + 1;
-    }
-    if app.is_history() {
-        return;
     }
     let needed = places_w + if with_head { head_w } else { 0 };
     let Some(start) = r.right().checked_sub(needed as u16).filter(|s| *s + 1 >= x) else { return };
@@ -180,28 +171,23 @@ fn draw_tabs(f: &mut Frame, app: &mut App, r: Rect) {
 
 fn draw_input(f: &mut Frame, app: &mut App, r: Rect) {
     fill(f, r, INPUT_BG);
-    let unit = match app.what {
-        _ if app.inside.is_some() => "item",
-        What::Folders => "folder",
-        What::Files => "file",
-        What::Commands => "command",
-    };
+    let unit = if app.inside.is_some() { "item" } else if app.files { "file" } else { "folder" };
     let mut info = format!("{} {unit}{}", thousands(app.found.total), if app.found.total == 1 { "" } else { "s" });
     if app.is_loading() || app.is_looking_elsewhere() {
         info += " · updating…";
     }
-    if app.show_all && !app.is_history() {
+    if app.show_all {
         info = format!("hidden too · {info}");
     }
     let info_w = info.width() as u16 + 1;
     let room = r.width.saturating_sub(info_w + 10);
     let mut x = put(f, r.x + 1, r.y, 2, vec![Span::styled("❯ ", bold(GREEN))]);
-    if app.place != Place::Everywhere && app.inside.is_none() && !app.is_history() {
+    if app.place != Place::Everywhere && app.inside.is_none() {
         x = put(f, x, r.y, 12, vec![Span::styled(format!(" {} ", app.place_name(&app.place)), bold(INK).bg(BLUE))]) + 1;
     }
     let shown = fit_end(&app.input, usize::from(room));
     let end = if app.input.is_empty() {
-        put(f, x, r.y, room, vec![Span::styled(if app.is_history() { "Type part of the command" } else { "Type part of the name" }, st(FAINT))]);
+        put(f, x, r.y, room, vec![Span::styled("Type part of the name", st(FAINT))]);
         x
     } else {
         put(f, x, r.y, room, vec![Span::styled(shown, bold(BRIGHT))])
@@ -215,7 +201,7 @@ fn draw_input(f: &mut Frame, app: &mut App, r: Rect) {
 }
 
 /// The letters that match are yellow; a name that is too long ends with `…`.
-fn put_name(f: &mut Frame, r: Rect, query: &Query, name: &str, normal: Style, after: &'static str) {
+pub fn put_name(f: &mut Frame, r: Rect, query: &Query, name: &str, normal: Style, after: &'static str) {
     let lit = lit_in_name(query, name);
     let mut spans: Vec<Span> = name.char_indices().map(|(i, c)| Span::styled(c.to_string(), if lit.contains(&i) { bold(YELLOW) } else { normal })).collect();
     spans.push(Span::styled(after, normal));
@@ -244,25 +230,13 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
     if n == 0 {
         let text = if app.is_loading() { "Reading the disk…".into() } else { format!("Nothing found{}", app.also_searched()) };
         put(f, inner.x + 1, inner.y, inner.width, vec![Span::styled(text, st(DIM))]);
-        if app.inside.is_none() && app.place != Place::Everywhere && !app.is_history() {
+        if app.inside.is_none() && app.place != Place::Everywhere {
             let hint = vec![Span::styled(app.cfg.label(Action::Place), st(BLUE)), Span::styled(" look in the next place", st(FAINT))];
             put(f, inner.x + 1, inner.y + 1, inner.width, hint);
         }
         return;
     }
     let shown: Vec<_> = app.found.hits[app.top..].iter().take(rows).map(|h| h.item).collect();
-    if app.is_history() {
-        for (y, item) in (inner.y..).zip(shown) {
-            let selected = usize::from(y - inner.y) + app.top == app.sel;
-            if selected {
-                fill(f, Rect { y, height: 1, ..inner }, SEL_BG);
-            }
-            let line = app.command_line(item);
-            let room = Rect { x: inner.x + 1, y, width: inner.width.saturating_sub(2), height: 1 };
-            put_name(f, room, &app.query, line, if selected { bold(BRIGHT) } else { st(FG) }, "");
-        }
-        return;
-    }
     let widest = shown.iter().map(|i| app.lists().name(*i).width() + 1).max().unwrap_or(0);
     let name_w = if app.inside.is_some() { usize::from(inner.width) } else { widest.clamp(12, usize::from(inner.width) * 11 / 20) };
     let base = app.here.first().filter(|_| app.here.len() == 1).map(|h| h.to_string_lossy().trim_end_matches('\\').len());
@@ -309,33 +283,7 @@ fn draw_marks(f: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
-/// The command as it was typed; long lines go on in the next row.
-fn draw_command(f: &mut Frame, app: &mut App, area: Rect) {
-    let inner = panel(f, area, BORDER, vec![Span::styled(" The whole command ", bold(FG))], String::new());
-    let width = usize::from(inner.width).saturating_sub(2).max(1);
-    let command = app.selected().unwrap_or_default().replace('\t', "    ");
-    let mut rows: Vec<String> = vec![];
-    for line in command.lines() {
-        let mut row = String::new();
-        for c in line.chars().filter(|c| !c.is_control()) {
-            if row.width() + c.width().unwrap_or(0) > width {
-                rows.push(std::mem::take(&mut row));
-            }
-            row.push(c);
-        }
-        rows.push(row);
-    }
-    app.preview_top = app.preview_top.min(rows.len().saturating_sub(usize::from(inner.height)));
-    for (y, row) in (inner.y..inner.bottom()).zip(rows.into_iter().skip(app.preview_top)) {
-        put(f, inner.x + 1, y, inner.width - 1, vec![Span::styled(row, st(FG))]);
-    }
-    app.preview_area = inner;
-}
-
 fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
-    if app.is_history() {
-        return draw_command(f, app, area);
-    }
     let ready = app.preview.as_ref().filter(|(p, _)| app.selected().as_ref() == Some(p));
     let Some((path, p)) = ready else {
         app.preview_area = panel(f, area, BORDER, vec![], String::new());
@@ -380,12 +328,7 @@ fn draw_keybar(f: &mut Frame, app: &mut App, r: Rect) {
     let enter = if app.goes_there() { "go there" } else if selected > 1 { "insert paths" } else { "insert path" };
     let open = [(Action::Open, "open"), (Action::OpenOther, other.as_str())];
     let mut hints = vec![];
-    if app.is_history() {
-        if app.selected_item().is_some() {
-            hints.extend([(Action::Accept, "put it on the command line"), (Action::Copy, "copy")]);
-        }
-        hints.extend([(Action::ClearQuery, "clear"), (Action::Quit, "close")]);
-    } else if selected > 0 {
+    if selected > 0 {
         hints.extend([(Action::Accept, enter), (Action::Quit, "unselect")]);
         hints.extend(open);
         hints.extend([(Action::Copy, "copy"), (Action::Mark, "select")]);
@@ -401,7 +344,7 @@ fn draw_keybar(f: &mut Frame, app: &mut App, r: Rect) {
         hints.extend([(Action::Place, "next place"), (Action::ClearQuery, "clear"), (Action::Quit, "close")]);
     }
     if app.inside.is_some() {
-        hints.insert(0, (if app.what == What::Files { Action::Files } else { Action::Folders }, "back to the list"));
+        hints.insert(0, (if app.files { Action::Files } else { Action::Folders }, "back to the list"));
     }
     let keys = format!("{} more", app.cfg.label(Action::Menu));
     let end = r.right().saturating_sub(keys.width() as u16 + 1);

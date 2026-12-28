@@ -11,7 +11,6 @@ use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModif
 use ratatui::layout::Rect;
 
 use crate::config::Config;
-use crate::history::History;
 use crate::index::{Index, Item};
 use crate::keys::{ACTIONS, Action, Before, Chord};
 use crate::lists::{self, Which};
@@ -28,15 +27,6 @@ pub enum Msg {
     Preview { path: String, preview: Preview },
 }
 
-/// What is being looked for.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum What {
-    Folders,
-    Files,
-    /// The commands typed in PowerShell before.
-    Commands,
-}
-
 #[derive(Clone, Copy, PartialEq)]
 pub enum Target {
     Shell { insert: bool },
@@ -48,7 +38,6 @@ pub enum Outcome {
     Nothing,
     Go(String),
     Insert(Vec<String>),
-    Command(String),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -104,13 +93,12 @@ pub enum Place {
     Drive(PathBuf),
 }
 
-const NOT_FOR_COMMANDS: [Action; 8] = [Action::Open, Action::OpenOther, Action::Mark, Action::MarkUp, Action::Into, Action::Back, Action::Place, Action::ShowAll];
-
 pub struct App {
     pub cfg: Config,
     /// The current folder; in Claude the folders of all sessions when it is not known which one asks.
     pub here: Vec<PathBuf>,
-    pub what: What,
+    /// Files, or folders.
+    pub files: bool,
     pub place: Place,
     pub drives: Vec<Drive>,
     /// Looking inside this folder, one level.
@@ -135,8 +123,6 @@ pub struct App {
     pub preview_area: Rect,
     pub clicks: Vec<(Rect, Click)>,
     target: Target,
-    history: History,
-    history_file: PathBuf,
     source: Option<Source>,
     lists: Lists,
     /// The saved lists of the other drives, opened when they are needed.
@@ -174,14 +160,14 @@ fn preview_worker(tx: Sender<Msg>) -> Sender<String> {
 }
 
 impl App {
-    pub fn new(cfg: Config, what: What, here: Vec<PathBuf>, target: Target, history_file: PathBuf) -> App {
+    pub fn new(cfg: Config, files: bool, here: Vec<PathBuf>, target: Target) -> App {
         let (tx, rx) = channel();
         let ask_preview = preview_worker(tx.clone());
         let mut app = App {
             toast: cfg.problems.first().cloned().unwrap_or_default(),
             cfg,
             here,
-            what,
+            files,
             place: Place::Everywhere,
             drives: sys::drives(),
             inside: None,
@@ -204,8 +190,6 @@ impl App {
             preview_area: Rect::default(),
             clicks: vec![],
             target,
-            history: History::default(),
-            history_file,
             source: None,
             lists: Lists::default(),
             other_drives: None,
@@ -228,10 +212,10 @@ impl App {
     }
 
     fn kind(&self) -> Kind {
-        match (&self.inside, self.what) {
+        match (&self.inside, self.files) {
             (Some(_), _) => Kind::Both,
-            (None, What::Files) => Kind::Files,
-            (None, _) => Kind::Folders,
+            (None, true) => Kind::Files,
+            (None, false) => Kind::Folders,
         }
     }
 
@@ -248,10 +232,6 @@ impl App {
 
     /// Shows the saved list at once; it is brought up to date in the background.
     fn load(&mut self, again: bool) {
-        if self.is_history() {
-            self.history = History::load(&self.history_file);
-            return self.search(None);
-        }
         let source = self.wanted_source();
         if !again && self.source.as_ref() == Some(&source) {
             return self.search(None);
@@ -278,9 +258,7 @@ impl App {
             Which::Here => self.lists.set_here(Some(index), &self.picked),
             Which::Hidden => self.hidden.get_or_insert_default().set_all(index, here, &[]),
         }
-        if !self.is_history() {
-            self.search(keep);
-        }
+        self.search(keep);
     }
 
     /// The list that `found` is about.
@@ -295,14 +273,6 @@ impl App {
 
     fn search(&mut self, keep: Option<String>) {
         self.stale = false;
-        if self.is_history() {
-            self.query = Query::for_command(&self.input);
-            self.found = self.history.search(&self.query);
-            self.found_on = None;
-            self.sel = 0;
-            self.top = 0;
-            return;
-        }
         let keep = self.select_next.clone().or(keep);
         self.query = Query::new(&self.input);
         let only_here = self.place == Place::OnlyHere && self.inside.is_none();
@@ -319,17 +289,8 @@ impl App {
         self.top = self.top.min(self.sel);
     }
 
-    pub fn is_history(&self) -> bool {
-        self.what == What::Commands
-    }
-
-    /// Claude has its own history, a PowerShell command is of no use there.
-    pub fn has_history(&self) -> bool {
-        self.target != Target::Claude
-    }
-
     fn can_look_elsewhere(&self) -> bool {
-        self.inside.is_none() && !self.is_history() && !matches!(self.place, Place::Drive(_))
+        self.inside.is_none() && !matches!(self.place, Place::Drive(_))
     }
 
     /// Hidden names in the current folder come first, then the other drives, then all hidden names.
@@ -375,7 +336,7 @@ impl App {
     }
 
     pub fn is_looking_elsewhere(&self) -> bool {
-        !self.is_history() && self.hidden_loading
+        self.hidden_loading
     }
 
     /// Only lists that were saved before: reading a drive can take minutes.
@@ -395,22 +356,12 @@ impl App {
         self.found.hits.get(self.sel).map(|h| h.item)
     }
 
-    /// The path, or the whole command.
-    pub fn text_of(&self, item: Item) -> String {
-        if self.is_history() { self.history.command(item.id() as usize).into() } else { self.lists().path(item) }
-    }
-
-    /// The command in one line.
-    pub fn command_line(&self, item: Item) -> &str {
-        self.history.line(item.id() as usize)
-    }
-
     pub fn selected(&self) -> Option<String> {
-        self.selected_item().map(|i| self.text_of(i))
+        self.selected_item().map(|i| self.lists().path(i))
     }
 
     fn selected_mark(&self) -> Option<Mark> {
-        self.selected_item().map(|i| Mark { path: self.text_of(i), is_file: i.is_file() })
+        self.selected_item().map(|i| Mark { path: self.lists().path(i), is_file: i.is_file() })
     }
 
     /// What the next key is about: the selected rows, or else the row with the cursor.
@@ -463,7 +414,7 @@ impl App {
         }
         self.refresh_preview();
         let end = Instant::now() + Duration::from_secs(30);
-        while (self.is_loading() || self.is_looking_elsewhere()) && Instant::now() < end {
+        while (self.is_loading() || self.hidden_loading) && Instant::now() < end {
             if let Ok(m) = self.rx.recv_timeout(Duration::from_millis(100)) {
                 self.handle(m);
             }
@@ -476,7 +427,7 @@ impl App {
     }
 
     pub fn is_loading(&self) -> bool {
-        !self.is_history() && (self.loading || self.here_loading)
+        self.loading || self.here_loading
     }
 
     fn refresh_preview(&mut self) {
@@ -484,7 +435,7 @@ impl App {
         if path != self.asked {
             self.asked = path.clone();
             self.preview_top = 0;
-            if path.is_empty() || self.is_history() {
+            if path.is_empty() {
                 self.preview = None;
             } else {
                 let _ = self.ask_preview.send(path);
@@ -534,13 +485,13 @@ impl App {
         }
         match k.code {
             KeyCode::Char('c') if k.modifiers == KeyModifiers::CONTROL => self.act(Action::Quit),
-            KeyCode::Char(c @ (':' | '\\' | '/')) if !self.is_history() && self.place_typed(c) => {}
+            KeyCode::Char(c @ (':' | '\\' | '/')) if self.place_typed(c) => {}
             KeyCode::Char(c) if chord.is_text() => {
                 self.input.push(c);
                 self.stale = true;
             }
             KeyCode::Backspace if self.input.pop().is_some() => self.stale = true,
-            KeyCode::Backspace if self.place != Place::Everywhere && self.inside.is_none() && !self.is_history() => self.go_to(Place::Everywhere),
+            KeyCode::Backspace if self.place != Place::Everywhere && self.inside.is_none() => self.go_to(Place::Everywhere),
             KeyCode::Home => self.move_to(0),
             KeyCode::End => self.move_to(usize::MAX),
             _ => {}
@@ -599,7 +550,7 @@ impl App {
 
     fn go_to(&mut self, place: Place) {
         self.place = place;
-        self.show(self.what);
+        self.show(self.files);
     }
 
     pub fn only_here(&mut self, yes: bool) {
@@ -608,14 +559,11 @@ impl App {
         }
     }
 
-    fn show(&mut self, what: What) {
+    fn show(&mut self, files: bool) {
         self.page = None;
+        self.files = files;
         if self.inside.take().is_some() {
             self.input.clear();
-        }
-        self.what = what;
-        if self.is_history() {
-            self.marks.clear();
         }
         self.sel = 0;
         self.load(false);
@@ -642,14 +590,9 @@ impl App {
             self.search(None);
         }
         self.page = None;
-        if self.is_history() && NOT_FOR_COMMANDS.contains(&a) {
-            return;
-        }
         match a {
-            Action::Files => self.show(What::Files),
-            Action::Folders => self.show(What::Folders),
-            Action::History if self.has_history() => self.show(What::Commands),
-            Action::History => {}
+            Action::Files => self.show(true),
+            Action::Folders => self.show(false),
             Action::Quit if !self.marks.is_empty() => self.marks.clear(),
             Action::Quit => self.outcome = Some(Outcome::Nothing),
             Action::Place => self.next_place(),
@@ -662,7 +605,7 @@ impl App {
                 let paths = paths_of(&self.picked());
                 if !paths.is_empty() {
                     self.toast = match sys::copy(&paths.join("\r\n")) {
-                        Ok(()) => format!("Copied {}", if self.is_history() { "the command".into() } else if paths.len() == 1 { paths[0].clone() } else { format!("{} paths", paths.len()) }),
+                        Ok(()) => format!("Copied {}", if paths.len() == 1 { paths[0].clone() } else { format!("{} paths", paths.len()) }),
                         Err(e) => format!("{e:#}"),
                     };
                 }
@@ -680,6 +623,8 @@ impl App {
                     self.look_inside(up.to_path_buf(), Some(from.to_string_lossy().into_owned()));
                 }
             }
+            // Only at the prompt, see `command_list`.
+            Action::History => {}
             Action::Mark => {
                 self.mark();
                 self.move_to(self.sel + 1);
@@ -725,10 +670,6 @@ impl App {
     }
 
     fn scroll_preview(&mut self, by: usize) {
-        if self.is_history() {
-            self.preview_top += by;
-            return;
-        }
         let lines = self.preview.as_ref().map_or(0, |p| p.1.lines.len());
         self.preview_top = (self.preview_top + by).min(lines.saturating_sub(usize::from(self.preview_area.height)));
     }
@@ -749,10 +690,6 @@ impl App {
     fn accept(&mut self, always_insert: bool) {
         let paths = paths_of(&self.picked());
         let Some(first) = paths.first().cloned() else { return };
-        if self.is_history() {
-            self.outcome = Some(Outcome::Command(first));
-            return;
-        }
         if let Some(gone) = paths.iter().find(|p| !Path::new(p).exists()) {
             self.toast = format!("It is gone: {gone}");
             return;
@@ -762,7 +699,7 @@ impl App {
         }
         let text = |p: &String| match self.target {
             Target::Claude => for_claude(p),
-            Target::Shell { .. } if self.what == What::Files && self.here.len() == 1 => from_here(p, &self.here[0]),
+            Target::Shell { .. } if self.files && self.here.len() == 1 => from_here(p, &self.here[0]),
             Target::Shell { .. } => p.clone(),
         };
         let out = Outcome::Insert(paths.iter().map(text).collect());
@@ -903,7 +840,6 @@ pub fn where_label(app: &App) -> String {
         return format!("not in {roots}, but on {letter}:");
     }
     match (&app.inside, &app.place) {
-        _ if app.is_history() => "newest first".into(),
         (Some(d), _) => sys::short(&d.to_string_lossy()),
         _ if app.found_on == Some(Elsewhere::Hidden) => "hidden or git-ignored".into(),
         (_, Place::OnlyHere) => list(&app.here),
@@ -913,11 +849,10 @@ pub fn where_label(app: &App) -> String {
 }
 
 pub fn title(app: &App) -> &'static str {
-    match (&app.inside, app.what) {
+    match (&app.inside, app.files) {
         (Some(_), _) => "Inside",
-        (None, What::Files) => "Files",
-        (None, What::Folders) => "Folders",
-        (None, What::Commands) => "Commands",
+        (None, true) => "Files",
+        (None, false) => "Folders",
     }
 }
 
@@ -931,7 +866,7 @@ mod tests {
     }
 
     fn app() -> App {
-        let mut app = App::new(Config::load(), What::Folders, vec![small_folder()], Target::Shell { insert: false }, PathBuf::new());
+        let mut app = App::new(Config::load(), false, vec![small_folder()], Target::Shell { insert: false });
         app.job.fetch_add(1, SeqCst);
         app.picked.clear();
         app
@@ -965,7 +900,7 @@ mod tests {
         press(&mut app, "x m:");
         assert_eq!((app.input.as_str(), &app.place), ("x ", &drive));
         app.act(Action::Files);
-        assert_eq!((app.what, &app.place), (What::Files, &drive), "the other key keeps the place");
+        assert_eq!((app.files, &app.place), (true, &drive), "the other key keeps the place");
         app.act(Action::ClearQuery);
         app.press(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
         assert_eq!(app.place, Place::Everywhere);
@@ -1057,31 +992,12 @@ mod tests {
         app.search(None);
         assert!(app.goes_there());
         press_key(&mut app, "tab");
-        app.what = What::Files;
+        app.files = true;
         app.ask("a.txt".into());
         press_key(&mut app, "tab");
         let picked = app.picked();
         assert_eq!(picked, [Mark { path: "C:\\one".into(), is_file: false }, Mark { path: "C:\\one\\a.txt".into(), is_file: true }]);
         assert!(!app.goes_there(), "two paths are put on the command line");
-    }
-
-    #[test]
-    fn the_history_only_gives_commands_back() {
-        let file = std::env::temp_dir().join(format!("vefind-history-{}.txt", std::process::id()));
-        std::fs::write(&file, "git status\ncd C:\\work\nfor ($i) {`\n  $i`\n}\n").unwrap();
-        let shell = |insert| Target::Shell { insert };
-        let mut app = App::new(Config::load(), What::Commands, vec![small_folder()], shell(false), file.clone());
-        let mut in_claude = App::new(Config::load(), What::Files, vec![small_folder()], Target::Claude, file.clone());
-        std::fs::remove_file(&file).unwrap();
-        assert_eq!(app.selected().unwrap(), "for ($i) {\n  $i\n}");
-        "cd c:\\w".chars().for_each(|c| app.press(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)));
-        press_key(&mut app, "tab");
-        press_key(&mut app, "ctrl-o");
-        assert_eq!((app.place.clone(), app.marks.len(), app.outcome.is_none()), (Place::Everywhere, 0, true));
-        press_key(&mut app, "enter");
-        assert_eq!(app.outcome, Some(Outcome::Command("cd C:\\work".into())));
-        press_key(&mut in_claude, "ctrl-r");
-        assert_eq!(in_claude.what, What::Files);
     }
 
     #[test]

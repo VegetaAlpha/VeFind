@@ -23,7 +23,7 @@ impl History {
         History::parse(&String::from_utf8_lossy(&std::fs::read(file).unwrap_or_default()))
     }
 
-    fn parse(text: &str) -> History {
+    pub fn parse(text: &str) -> History {
         let (mut all, mut command) = (vec![], String::new());
         for line in text.lines() {
             match line.strip_suffix('`') {

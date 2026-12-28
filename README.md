@@ -10,7 +10,7 @@ press Enter. [Install it](#install) with one line.
 | `Ctrl+R` | a command you typed in PowerShell before |
 
 Files and folders are searched everywhere, and what is in the current folder comes first. These two keys
-also work inside Claude / Codex. Inside vefind the same keys switch between the three.
+also work inside Claude / Codex, and inside vefind they switch between files and folders.
 
 ## Search somewhere else
 
@@ -67,8 +67,11 @@ Programs (`.exe`, `.msi`, `.lnk`…) are never started, only shown in Explorer.
 
 `Ctrl+R` lists the commands from the history file of PowerShell, the newest first and each one once. What
 is already on the command line is searched at once. `Enter` puts the command there without running it, so
-you can still change it; `Ctrl+C` copies it. The right side shows the whole command, also when it has
-several lines.
+you can still change it; `Ctrl+C` copies it. `Ctrl+R` again goes to the next older one.
+
+The list is small and opens below the command line, so what is above stays in view. A command of several
+lines is shown in one row, with `↵` where a new line starts. `Ctrl+G` or `Ctrl+T` closes the list and
+looks for a folder or a file instead.
 
 The words can be in any order: `main push` finds `git push origin main`. vefind only reads the history
 file and keeps no copy. In Claude, `Ctrl+R` stays the key of Claude.
@@ -194,7 +197,7 @@ Everything else is in `%APPDATA%\vefind\config.toml`: the folders to search, nam
 | `index.rs`, `column.rs`, `fold.rs` | the list of names and its file; the form names are compared in |
 | `lists.rs` | which list to use, and the process that brings it up to date |
 | `search.rs` | finds and orders the results |
-| `history.rs` | the commands typed in PowerShell |
+| `history.rs`, `command_list.rs` | the commands typed in PowerShell; the small list for `Ctrl+R` |
 | `app.rs`, `ui.rs` | what each key does; draws the screen |
 | `preview.rs`, `highlight.rs` | the right side |
 | `keys.rs`, `config.rs`, `recent.rs` | keys; `config.toml`; what was picked before |
