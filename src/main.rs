@@ -41,7 +41,7 @@ vefind: find files and folders fast
 
   vefind folders           find a folder (this is what `vefind` alone does)
   vefind files             find a file
-  vefind history [WORDS]   find a command that was typed in PowerShell, below the command line
+  vefind history [WORDS]   find a command that was typed in PowerShell
   vefind find WHAT WORDS   print the best matches, without the screen
   vefind list WHAT         print everything it knows, one path per line
   vefind read [DRIVE]      bring the saved list up to date; vefind starts this itself

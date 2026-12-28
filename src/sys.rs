@@ -11,10 +11,9 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use ratatui::crossterm::cursor::{SetCursorStyle, Show};
+use ratatui::crossterm::cursor::SetCursorStyle;
 use ratatui::crossterm::event::{DisableMouseCapture, EnableMouseCapture};
 use ratatui::crossterm::execute;
-use ratatui::crossterm::style::Print;
 use ratatui::crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen, SetTitle, enable_raw_mode};
 use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
 use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetFileAttributesExW, GetFileExInfoStandard, GetLogicalDrives, WIN32_FILE_ATTRIBUTE_DATA};
@@ -150,25 +149,21 @@ impl Write for Console {
     }
 }
 
-/// The console while vefind draws in it; it is put back exactly as it was, also after a crash.
+/// Full-screen mode; puts the console back exactly as it was, also after a crash.
 pub struct Screen {
     modes: (u32, u32),
-    whole_window: bool,
 }
 
 fn console(name: &str) -> Result<File> {
     OpenOptions::new().read(true).write(true).open(name).context("vefind needs a terminal")
 }
 
-fn restore(modes: (u32, u32), whole_window: bool) {
+fn restore(modes: (u32, u32)) {
     let (Ok(input), Ok(out)) = (console("CONIN$"), console("CONOUT$")) else { return };
     let handle = out.as_raw_handle();
     if let Ok(out) = out.try_clone() {
         let mut writer = Console { out, text: Vec::new() };
-        let _ = execute!(writer, SetCursorStyle::DefaultUserShape, Show);
-        if whole_window {
-            let _ = execute!(writer, DisableMouseCapture, LeaveAlternateScreen);
-        }
+        let _ = execute!(writer, DisableMouseCapture, SetCursorStyle::DefaultUserShape, LeaveAlternateScreen);
     }
     unsafe {
         SetConsoleMode(input.as_raw_handle(), modes.0);
@@ -177,7 +172,8 @@ fn restore(modes: (u32, u32), whole_window: bool) {
 }
 
 impl Screen {
-    fn start(whole_window: bool) -> Result<(Screen, Console)> {
+    /// `title`: how AutoHotkey knows this window.
+    pub fn open(title: Option<&str>) -> Result<(Screen, Console)> {
         let (input, out) = (console("CONIN$")?, console("CONOUT$")?);
         let mut modes = (0, 0);
         unsafe {
@@ -186,36 +182,22 @@ impl Screen {
         }
         let show_panic = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            restore(modes, whole_window);
+            restore(modes);
             show_panic(info);
         }));
-        let screen = Screen { modes, whole_window };
+        let mut writer = Console { out, text: Vec::new() };
         enable_raw_mode()?;
-        Ok((screen, Console { out, text: Vec::new() }))
-    }
-
-    /// `title`: how AutoHotkey knows this window.
-    pub fn open(title: Option<&str>) -> Result<(Screen, Console)> {
-        let (screen, mut writer) = Screen::start(true)?;
         execute!(writer, EnterAlternateScreen, EnableMouseCapture, SetCursorStyle::BlinkingBar)?;
         if let Some(t) = title {
             execute!(writer, SetTitle(t))?;
         }
-        Ok((screen, writer))
-    }
-
-    /// Draws from the next row on, and tells in which column the cursor was.
-    pub fn below() -> Result<(Screen, Console, u16)> {
-        let (screen, mut writer) = Screen::start(false)?;
-        let column = ratatui::crossterm::cursor::position()?.0;
-        execute!(writer, Print("\r\n"), SetCursorStyle::BlinkingBar)?;
-        Ok((screen, writer, column))
+        Ok((Screen { modes }, writer))
     }
 }
 
 impl Drop for Screen {
     fn drop(&mut self) {
-        restore(self.modes, self.whole_window);
+        restore(self.modes);
     }
 }
 
