@@ -9,6 +9,7 @@ mod fold;
 mod highlight;
 mod history;
 mod index;
+mod json;
 mod keys;
 mod lists;
 mod preview;
@@ -19,6 +20,7 @@ mod search;
 mod session;
 mod shell;
 mod sys;
+mod terminal;
 mod ui;
 
 use std::io::Write;
@@ -48,11 +50,12 @@ vefind: find files and folders fast
   vefind find WHAT WORDS   print the best matches, without the screen
   vefind list WHAT         print everything it knows, one path per line
   vefind read [DRIVE]      bring the saved list up to date; vefind starts this itself
-  vefind setup             write the PowerShell and AutoHotkey files, connect Claude Code
+  vefind setup [SCRIPT]    write the PowerShell and AutoHotkey files, connect Claude Code
   vefind bench [WORDS]     measure how fast it is on this computer
 
   --insert                 always give the path back, never go to the folder
-  --claude                 copy @path instead, for Codex
+  --claude                 copy @path instead, for the pane in Claude / Codex
+  --pane AUTOHOTKEY        with setup: also the pane below Claude / Codex, with SCRIPT or the one of vefind
   --history FILE           where PowerShell keeps the commands
   --cwd FOLDER             use this folder as \"here\"
   --only-here              nothing outside that folder
@@ -71,6 +74,7 @@ struct Args {
     only_here: bool,
     cwd: Option<PathBuf>,
     history: Option<PathBuf>,
+    pane: Option<PathBuf>,
     snapshot: Option<(u16, u16)>,
     keys: String,
 }
@@ -94,6 +98,7 @@ fn parse_args() -> Result<Args> {
             "--again" => a.again = true,
             "--only-here" => a.only_here = true,
             "--history" => a.history = Some(PathBuf::from(it.next().context("--history needs a file")?)),
+            "--pane" => a.pane = Some(PathBuf::from(it.next().context("--pane needs AutoHotkey64.exe")?)),
             "--cwd" => a.cwd = Some(PathBuf::from(it.next().context("--cwd needs a folder")?)),
             "--keys" => a.keys = it.next().context("--keys needs a text")?,
             "--snapshot" => {
@@ -117,7 +122,7 @@ fn wants_files(word: Option<&String>) -> Result<bool> {
     }
 }
 
-fn setup() -> Result<()> {
+fn setup(args: &Args) -> Result<()> {
     config::create_if_missing()?;
     let cfg = Config::load();
     shell::write_files(&cfg)?;
@@ -135,6 +140,14 @@ fn setup() -> Result<()> {
         println!("  {:<10} {}", cfg.label(action), keys::describe(action));
     }
     cfg.problems.iter().for_each(|p| println!("{p}"));
+    if let Some(autohotkey) = &args.pane {
+        let script = shell::use_script(autohotkey, args.words.get(1).map(Path::new))?;
+        println!("Pane        {}", script.display());
+        match terminal::add_panes() {
+            Ok(files) => files.iter().for_each(|f| println!("            {}", f.display())),
+            Err(e) => println!("            {e:#}"),
+        }
+    }
     Ok(())
 }
 
@@ -253,6 +266,8 @@ fn claude_prompt(cfg: Config, args: &Args, here: PathBuf) -> Result<()> {
     if let Outcome::Insert(paths) = run_app(&mut app, None)? {
         claude::add_to_prompt(file, &paths)?;
     }
+    // With AutoHotkey the key does not get here, except in other terminals than Windows Terminal.
+    shell::wake_script()?;
     std::process::exit(0);
 }
 
@@ -285,7 +300,7 @@ fn main() -> Result<()> {
         None => std::env::current_dir()?,
     };
     match args.words.first().map(String::as_str) {
-        Some("setup") => return setup(),
+        Some("setup") => return setup(&args),
         Some("find") => return ignore_closed_pipe(find(cfg, &args, here)),
         Some("list") => return ignore_closed_pipe(list(&cfg, &args, &here)),
         Some("read") => {

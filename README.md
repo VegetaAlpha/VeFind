@@ -127,8 +127,9 @@ Then open a new PowerShell and press `Ctrl+T`, `Ctrl+G` or `Ctrl+R`. The same li
 
 It downloads the newest release, checks its checksum, puts `vefind.exe` in
 `%LOCALAPPDATA%\Programs\vefind`, writes the files in `%APPDATA%\vefind`, adds one line to your
-PowerShell profile and sets vefind as the editor of Claude Code. Nothing else is needed, and no admin
-rights. `$env:VEFIND_VERSION = 'v0.1.0'` picks a version.
+PowerShell profile and sets vefind as the editor of Claude Code. No admin rights are needed. With Claude
+Code it also asks whether to add AutoHotkey, for [a pane below the conversation](#in-a-pane-below-claude--codex).
+`$env:VEFIND_VERSION = 'v0.1.0'` picks a version.
 
 **Manual**: download
 [vefind-windows-x64.zip](https://github.com/VegetaAlpha/VeFind/releases/latest/download/vefind-windows-x64.zip),
@@ -173,25 +174,41 @@ makes vefind that editor in `~/.claude/settings.json` and keeps the file from be
 - Take the line out to write long prompts in a text editor again, or before you delete vefind.
 - For another key, run `/keybindings` in Claude and change `chat:externalEditor`.
 
-### Inside Codex
+### In a pane below Claude / Codex
 
-This needs [AutoHotkey](https://www.autohotkey.com) and Windows Terminal. AutoHotkey sends a hidden key to
-Windows Terminal, which opens a small pane with vefind. vefind copies `@path` and AutoHotkey pastes it.
+In Windows Terminal vefind can open in a pane below the conversation instead, and then `Ctrl+T` works in the
+prompt too. This needs [AutoHotkey](https://www.autohotkey.com), a small program that watches the keyboard. In
+Claude / Codex it turns these two keys into a hidden key for Windows Terminal, which opens the pane. vefind
+copies `@path` and AutoHotkey pastes it.
+
+The installer asks before it adds this (`$env:VEFIND_PANE = 'yes'` or `'no'` answers already):
+
+- AutoHotkey 2.0.35 from its own GitHub page, checked, in `%LOCALAPPDATA%\Programs\vefind\AutoHotkey`. Nobody
+  else uses this copy, so removing another AutoHotkey does no harm.
+- the script `%APPDATA%\vefind\vefind-keys.ahk`, and `vefind keys` in `shell:startup` to start it with Windows,
+- the two hidden keys in the `settings.json` of Windows Terminal; the file from before stays as
+  `settings.json.bak-vefind`.
+
+When AutoHotkey is not running, `Ctrl+G` in Claude opens vefind in the whole window, as described above, and
+starts AutoHotkey again. When it was deleted, run the install line again.
+
+To take it out: right-click the AutoHotkey icon near the clock and choose Exit, then delete `vefind keys` from
+`shell:startup` and the folder `AutoHotkey`.
+
+**With an AutoHotkey script of your own**, load the keys with `#Include *i %A_AppData%\vefind\vefind.ahk`. The
+script needs two functions: `InAI()` says whether Claude or Codex is in front, `OpenPicker(key)` sends the hidden
+key and pastes the answer. The installer finds your script in `shell:startup` or next to your PowerShell profile
+and uses it instead of its own.
 
 | Hidden key | Command in Windows Terminal's `settings.json` |
 |---|---|
 | `ctrl+alt+shift+t` | `vefind.exe files --claude` |
 | `ctrl+shift+g` | `vefind.exe folders --claude` |
 
-`vefind.ahk` only holds the keys. Your own AutoHotkey script loads it with
-`#Include *i %A_AppData%\vefind\vefind.ahk` and has the two functions it calls: `InAI()` says whether Codex may
-be in front, `OpenPicker(key)` sends the hidden key and pastes the answer. The keys only work while the title
-of the window has the word `codex`.
-
 ## Change a key
 
 Press `Ctrl+X`, then `K`, choose a line, press Enter, press the new key. It works at once in PowerShell, and
-after about two seconds inside Codex. `Del` gives the default key back.
+after about two seconds inside Claude / Codex (with AutoHotkey). `Del` gives the default key back.
 
 Everything else is in `%APPDATA%\vefind\config.toml`: the folders to search, names to leave out, the editor.
 `vefind.ps1` and `vefind.ahk` are written again when a key changes, so don't edit them.
@@ -221,8 +238,8 @@ Everything else is in `%APPDATA%\vefind\config.toml`: the folders to search, nam
 | `app.rs`, `ui.rs` | what each key does; draws the screen |
 | `preview.rs`, `highlight.rs` | the right side |
 | `keys.rs`, `config.rs`, `recent.rs` | keys; `config.toml`; what was picked before |
-| `claude.rs` | `Ctrl+G` in Claude Code |
-| `shell.rs`, `session.rs`, `sys.rs` | PowerShell and AutoHotkey files; the folder of a Codex session; Windows |
+| `claude.rs`, `terminal.rs`, `json.rs` | `Ctrl+G` in Claude Code; the pane in Windows Terminal; changing their settings |
+| `shell.rs`, `session.rs`, `sys.rs` | PowerShell and AutoHotkey files; the folder of a Claude session; Windows |
 
 Pushing a tag like `v0.1.0` builds vefind and publishes it (`.github/workflows/release.yml`).
 

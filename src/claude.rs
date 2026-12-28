@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
-use serde_json::{Map, Value};
+use serde_json::{Value, json};
 
-use crate::sys;
+use crate::{json, sys};
 
 const EDITORS: [&str; 2] = ["VISUAL", "EDITOR"];
 
@@ -18,9 +18,13 @@ pub enum Connected {
     OtherEditor(String),
 }
 
+/// Where Claude keeps its settings.
+pub fn folder() -> PathBuf {
+    std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| sys::home().join(".claude"), PathBuf::from)
+}
+
 pub fn settings_file() -> PathBuf {
-    let folder = std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| sys::home().join(".claude"), PathBuf::from);
-    folder.join("settings.json")
+    folder().join("settings.json")
 }
 
 /// Sets vefind as the editor of Claude, unless another editor was chosen already.
@@ -41,14 +45,8 @@ fn write_setting(file: &Path, command: &str) -> Result<Connected> {
     if !file.parent().is_some_and(Path::is_dir) {
         return Ok(Connected::NoClaude);
     }
-    let before = if file.exists() { std::fs::read_to_string(file)? } else { String::new() };
-    let json = before.trim_start_matches('\u{feff}');
-    let mut settings: Map<String, Value> = if json.trim().is_empty() {
-        Map::new()
-    } else {
-        serde_json::from_str(json).with_context(|| format!("left alone, it can't be read: {}", file.display()))?
-    };
-    let Some(env) = settings.entry("env").or_insert_with(|| Map::new().into()).as_object_mut() else {
+    let mut settings = json::read(file)?;
+    let Some(env) = settings.entry("env").or_insert_with(|| json!({})).as_object_mut() else {
         bail!("left alone, `env` is not a list of names: {}", file.display());
     };
     if let Some(editor) = EDITORS.iter().filter_map(|name| env.get(*name)?.as_str()).find(|e| is_other(e)) {
@@ -58,13 +56,7 @@ fn write_setting(file: &Path, command: &str) -> Result<Connected> {
         return Ok(Connected::Yes);
     }
     env.insert("VISUAL".into(), command.into());
-
-    if file.exists() {
-        std::fs::copy(file, file.with_extension("json.bak-vefind"))?;
-    }
-    let new = file.with_extension("json.new-vefind");
-    std::fs::write(&new, serde_json::to_string_pretty(&settings)? + "\n")?;
-    std::fs::rename(&new, file).with_context(|| format!("can't write {}", file.display()))?;
+    json::write(file, &settings, "  ")?;
     Ok(Connected::Yes)
 }
 

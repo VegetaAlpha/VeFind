@@ -1,5 +1,6 @@
-//! Writes the two files that connect vefind to PowerShell (`vefind.ps1`) and, inside Codex,
-//! to AutoHotkey (`vefind.ahk`). Written again every time a key changes.
+//! Writes the files that connect vefind to PowerShell (`vefind.ps1`) and, inside Claude / Codex, to
+//! AutoHotkey: `vefind.ahk` has the keys and is written again every time a key changes, `vefind-keys.ahk`
+//! is the script around it, for people without a script of their own.
 
 use std::path::{Path, PathBuf};
 
@@ -7,10 +8,10 @@ use anyhow::{Context, Result};
 
 use crate::config::Config;
 use crate::keys::{Action, Before, Chord, LAUNCH, describe};
-use crate::sys;
+use crate::{session, sys};
 
-/// Keys that only AutoHotkey and Windows Terminal use between them.
-const TERMINAL_KEYS: [(Action, &str); 2] = [(Action::Files, "^!+t"), (Action::Folders, "^+g")];
+/// Keys that only AutoHotkey and Windows Terminal use between them, as each of them writes it.
+pub const PANE_KEYS: [(Action, &str, &str); 2] = [(Action::Files, "^!+t", "ctrl+alt+shift+t"), (Action::Folders, "^+g", "ctrl+shift+g")];
 
 const POWERSHELL: &str = r#"# Written by vefind. Change keys inside vefind (Ctrl+X K), not here.
 $global:VefindExe = '@EXE@'
@@ -65,8 +66,8 @@ function global:vefind {
 
 const AUTOHOTKEY: &str = "\
 ; Written by vefind. Change keys inside vefind (Ctrl+X K), not here.\r
-; Only for Codex: Claude Code opens vefind on its own.\r
-VefindAsks() => InAI() && WinGetTitle(\"A\") ~= \"i)\\bcodex\\b\"\r
+; vefind itself uses the same keys, so they are left alone while it is open.\r
+VefindAsks() => InAI() && WinGetTitle(\"A\") != \"vefind\"\r
 #HotIf VefindAsks()\r
 ";
 
@@ -80,6 +81,50 @@ VefindWatch() {
 }
 SetTimer VefindWatch, 2000
 ";
+
+const SCRIPT: &str = r#"; Written by vefind, don't change it here.
+; Ctrl+G and Ctrl+T in Claude / Codex open vefind in a pane below the conversation. Only Windows
+; Terminal, and only while Claude or Codex is in front. To stop it: right-click its icon near the
+; clock, Exit. To stop it for good, also delete "vefind keys" from the folder shell:startup.
+#Requires AutoHotkey v2.0
+#SingleInstance Force
+A_IconTip := "vefind: Ctrl+G and Ctrl+T in Claude / Codex"
+
+EscWindow := 500
+escAt := 0
+pasteUntil := 0
+
+; Claude puts a sign and a space in front of the title.
+InAI() {
+    if !WinActive("ahk_exe WindowsTerminal.exe")
+        return false
+    title := WinGetTitle("A")
+    if title ~= "i)^(PS |Windows PowerShell|PowerShell|Administrator:)"
+        return false
+    return title ~= "i)(^|\s|\\)(claude|codex)(\.exe|\.cmd)?(\s|$)" || title ~= "^[^\x00-\x7F]\s"
+}
+
+; Windows Terminal opens the pane for this key.
+OpenPicker(keys) {
+    global pasteUntil
+    pasteUntil := A_TickCount + 120000
+    Send keys
+}
+
+; vefind copies "@path" and closes the pane.
+OnClipboardChange(PastePath)
+PastePath(kind) {
+    global pasteUntil
+    if (kind != 1 || A_TickCount > pasteUntil || SubStr(A_Clipboard, 1, 1) != "@")
+        return
+    pasteUntil := 0
+    Sleep 300
+    if WinActive("ahk_exe WindowsTerminal.exe")
+        Send "^+v"
+}
+
+#Include *i %A_ScriptDir%\vefind.ahk
+"#;
 
 pub fn powershell_file() -> PathBuf {
     sys::config_dir().join("vefind.ps1")
@@ -102,7 +147,7 @@ fn powershell(cfg: &Config, exe: &Path) -> String {
 }
 
 fn autohotkey(cfg: &Config) -> String {
-    let keys: Vec<(Chord, &str)> = TERMINAL_KEYS.iter().filter_map(|(a, send)| Some((cfg.key(*a)?, *send))).collect();
+    let keys: Vec<(Chord, &str)> = PANE_KEYS.iter().filter_map(|(a, send, _)| Some((cfg.key(*a)?, *send))).collect();
     let mut s = String::from(AUTOHOTKEY);
     for (c, send) in keys.iter().filter(|(c, _)| c.before == Before::Nothing) {
         s += &format!("${}::OpenPicker(\"{send}\")\r\n", c.autohotkey());
@@ -116,10 +161,42 @@ fn autohotkey(cfg: &Config) -> String {
     s + "#HotIf\r\n" + &RELOAD.replace('\n', "\r\n")
 }
 
+fn bom(s: String) -> String {
+    format!("\u{feff}{s}")
+}
+
+/// Which AutoHotkey runs which script: two lines.
+fn script_note() -> PathBuf {
+    sys::config_dir().join("autohotkey.txt")
+}
+
+/// Keeps in mind how the keys for Claude are started. Without `own` it is the script of vefind.
+pub fn use_script(autohotkey: &Path, own: Option<&Path>) -> Result<PathBuf> {
+    let script = match own {
+        Some(script) => script.to_path_buf(),
+        None => {
+            let script = sys::config_dir().join("vefind-keys.ahk");
+            std::fs::write(&script, bom(SCRIPT.replace('\n', "\r\n"))).context("can't write vefind-keys.ahk")?;
+            script
+        }
+    };
+    std::fs::write(script_note(), format!("{}\n{}\n", autohotkey.display(), script.display()))?;
+    Ok(script)
+}
+
+/// Starts the script again when its AutoHotkey is not running any more.
+pub fn wake_script() -> Result<()> {
+    let Ok(note) = std::fs::read_to_string(script_note()) else { return Ok(()) };
+    let mut lines = note.lines().map(Path::new);
+    match (lines.next(), lines.next()) {
+        (Some(program), Some(script)) if program.is_file() && script.is_file() && !session::is_running(program) => sys::start_script(program, script),
+        _ => Ok(()),
+    }
+}
+
 pub fn write_files(cfg: &Config) -> Result<()> {
     let exe = std::env::current_exe().context("where is vefind.exe?")?;
     std::fs::create_dir_all(sys::config_dir())?;
-    let bom = |s: String| format!("\u{feff}{s}");
     std::fs::write(powershell_file(), bom(powershell(cfg, &exe))).context("can't write vefind.ps1")?;
     std::fs::write(autohotkey_file(), bom(autohotkey(cfg))).context("can't write vefind.ahk")
 }

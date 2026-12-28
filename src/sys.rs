@@ -105,17 +105,29 @@ pub fn go_first() {
     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
 }
 
-/// Starts vefind once more, on its own. It must not hold on to our output: PowerShell waits
-/// until everybody has closed it.
-pub fn start_self(args: &[&OsStr], quietly: bool) -> Result<Child> {
+/// A program on its own. It must not hold on to our output: PowerShell waits until everybody has
+/// closed it.
+fn background(program: &Path, flags: u32) -> Command {
     for id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
         unsafe { SetHandleInformation(GetStdHandle(id), HANDLE_FLAG_INHERIT, 0) };
     }
+    let mut command = Command::new(program);
+    command.creation_flags(CREATE_NO_WINDOW | flags).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    command
+}
+
+/// Starts vefind once more.
+pub fn start_self(args: &[&OsStr], quietly: bool) -> Result<Child> {
     let exe = std::env::current_exe().context("where is vefind.exe?")?;
-    let mut command = Command::new(exe);
     let priority = if quietly { BELOW_NORMAL_PRIORITY_CLASS } else { 0 };
-    command.args(args).creation_flags(CREATE_NO_WINDOW | priority).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    command.spawn().context("can't start vefind")
+    background(&exe, priority).args(args).spawn().context("can't start vefind")
+}
+
+/// Starts an AutoHotkey script. It runs in the folder of the script, so it keeps no other folder in use.
+pub fn start_script(program: &Path, script: &Path) -> Result<()> {
+    let folder = script.parent().unwrap_or(script);
+    background(program, 0).arg(script).current_dir(folder).spawn().context("can't start AutoHotkey")?;
+    Ok(())
 }
 
 /// Writes to the real console even when stdout is captured by PowerShell.

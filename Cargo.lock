@@ -1949,6 +1949,7 @@ dependencies = [
  "memmap2",
  "ratatui",
  "rayon",
+ "serde",
  "serde_json",
  "syntect",
  "toml_edit",

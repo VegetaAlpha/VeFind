@@ -160,7 +160,8 @@ table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     <div><h3>vefind opens in the same window</h3><p>What is in the folder of that Claude session comes first.</p></div>
     <div><h3>Enter puts the path behind your text</h3><p><code>@C:\Users\you\projects\dragon-dash\</code><br>With a space in the name: <code>@"C:\Users\you\My game\"</code></p></div>
   </div>
-  <p class="small">No other program is needed. Open Claude again after installing vefind. <kbd>Ctrl+G</kbd> then no longer opens a text editor for the prompt; the README says how to get that back. Codex still needs AutoHotkey.</p>
+  <p class="small">Open Claude again after installing vefind. <kbd>Ctrl+G</kbd> then no longer opens a text editor for the prompt; the README says how to get that back.</p>
+  <p class="small"><b>In a pane below the conversation:</b> in Windows Terminal the installer asks whether to add AutoHotkey, a small program that watches the keyboard. With it vefind opens below the conversation, and <kbd>Ctrl+T</kbd> works in the prompt too, in Claude and in Codex. When AutoHotkey is not running, <kbd>Ctrl+G</kbd> uses the whole window and starts it again.</p>
 </div></section>
 
 <section class="band white"><div class="in">
@@ -258,7 +259,7 @@ const jobs=[
   [K('Ctrl+X'),'menu1','The menu with what you need less often: press one letter.'],
   [K('K'),'key1','All keys and what they do. Go to the one you want with the arrows, or click it.'],
   [K('Enter'),'key2','It waits for the new key.'],
-  [K('Ctrl+P'),'key3','Done, and saved. It works at once in PowerShell and after about two seconds in Codex. A key that is already used is refused. Del gives the default key back.']]],
+  [K('Ctrl+P'),'key3','Done, and saved. It works at once in PowerShell and after about two seconds in Claude / Codex. A key that is already used is refused. Del gives the default key back.']]],
 ];
 let j=0,s=2;
 const draw=()=>{
