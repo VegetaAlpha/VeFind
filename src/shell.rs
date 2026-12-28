@@ -31,9 +31,17 @@ function global:Invoke-Vefind([string] $What) {
     [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref] $line, [ref] $cursor)
     $arguments = @($What)
     if ($line.Trim()) { $arguments += '--insert' }
-    $out = @(Read-Vefind $arguments)
+    $history = (Get-PSReadLineOption).HistorySavePath
+    if ($history) { $arguments += '--history', $history }
+    if ($What -eq 'history') { $env:VEFIND_LINE = $line }
+    try { $out = @(Read-Vefind $arguments) } finally { $env:VEFIND_LINE = $null }
     [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
     if ($out.Count -lt 2) { return }
+
+    if ($out[0] -eq 'command') {
+        [Microsoft.PowerShell.PSConsoleReadLine]::Replace(0, $line.Length, ($out[1..($out.Count - 1)] -join "`n"))
+        return
+    }
 
     $paths = ($out[1..($out.Count - 1)] | ForEach-Object { "'" + ($_ -replace "'", "''") + "'" }) -join ' '
     if ($out[0] -eq 'cd') {

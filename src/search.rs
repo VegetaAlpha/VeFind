@@ -171,6 +171,13 @@ impl Query {
         Query { words, above, ext, inside: text.trim_end().ends_with(['\\', '/']), joined }
     }
 
+    /// In a command `\` and `.` are nothing special.
+    pub fn for_command(text: &str) -> Query {
+        let words: Vec<Term> = text.split_whitespace().map(fold).filter(|f| !f.is_empty()).take(16).map(Term::new).collect();
+        let joined = Term::new(words.iter().flat_map(|w| w.flat.iter().copied()).collect());
+        Query { words, above: vec![], ext: None, inside: false, joined }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.words.is_empty() && self.above.is_empty() && self.ext.is_none()
     }
@@ -471,6 +478,23 @@ pub fn search(lists: &Lists, scope: &Scope, q: &Query) -> Found {
     }
     best.cut();
     Found { hits: in_order(lists, best.hits), total: best.total }
+}
+
+/// The best match first; the first one in `lines` when they match equally well.
+pub fn search_commands(lines: &Table, q: &Query) -> Found {
+    let one = |i: usize| {
+        let rank = if q.is_empty() {
+            Rank::new(0, 0, 0)
+        } else if q.may_match(lines.mask[i], 0) {
+            q.rank(&Name { table: lines, id: i, flat: lines.flat(i), mask: lines.mask[i], starts: lines.starts[i], is_file: false }, 0)?
+        } else {
+            return None;
+        };
+        Some(Hit { key: rank.group << 60 | rank.fit << 58 | i as u64, item: Item::file(i as u32) })
+    };
+    let mut hits: Vec<Hit> = (0..lines.len()).filter_map(one).collect();
+    hits.sort_unstable_by_key(|h| h.key);
+    Found { total: hits.len(), hits }
 }
 
 /// `skip_here`: the other list has the current folder.

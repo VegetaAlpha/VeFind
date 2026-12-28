@@ -40,6 +40,11 @@ pub fn cache_dir() -> PathBuf {
     folder("LOCALAPPDATA", "cache")
 }
 
+/// Where PowerShell keeps the typed commands, if it was not told otherwise.
+pub fn history_file() -> PathBuf {
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Microsoft\\Windows\\PowerShell\\PSReadLine\\ConsoleHost_history.txt")
+}
+
 pub fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default())
 }

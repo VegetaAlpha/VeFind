@@ -1,5 +1,6 @@
 name: Release
 # Push a tag like v0.1.0: build vefind and publish the release here.
+# Pushing the same tag again (git push -f origin v0.1.0) replaces the files of that release.
 on:
   push:
     tags: ["v*"]
@@ -50,8 +51,15 @@ jobs:
 
               irm https://raw.githubusercontent.com/VegetaAlpha/VeFind/main/install.ps1 | iex
 
-          Then open a new PowerShell and press `Ctrl+T` for a file or `Ctrl+G` for a folder.
+          Then open a new PowerShell and press `Ctrl+T` for a file, `Ctrl+G` for a folder or
+          `Ctrl+R` for a command you typed before.
 
           SHA-256 checksums are in `SHA256SUMS.txt`.
           EOF
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "vefind $GITHUB_REF_NAME" --notes-file notes.md
+          export GH_REPO="$GITHUB_REPOSITORY"
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --title "vefind $GITHUB_REF_NAME" --notes-file notes.md
+          fi

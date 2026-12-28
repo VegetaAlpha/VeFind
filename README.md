@@ -7,9 +7,10 @@ press Enter. [Install it](#install) with one line.
 |---|---|
 | `Ctrl+T` | a file |
 | `Ctrl+G` | a folder |
+| `Ctrl+R` | a command you typed in PowerShell before |
 
-Both search everywhere, and what is in the current folder comes first. They work at the PowerShell
-prompt and inside Claude / Codex. Inside vefind the same two keys switch between files and folders.
+Files and folders are searched everywhere, and what is in the current folder comes first. These two keys
+also work inside Claude / Codex. Inside vefind the same keys switch between the three.
 
 ## Search somewhere else
 
@@ -43,7 +44,7 @@ folder is on a drive that is not in the list (a network drive such as `M:`), it 
 | open it the other way: a folder in the editor (VS Code), a file shown in its folder in Explorer | `Ctrl+L` |
 | copy the path | `Ctrl+C` |
 | select several rows | `Tab` (and go down), `Shift+Tab` (and go up), or click the `○` |
-| look inside the folder / go up one folder / back to the list | `→` / `←` / `Ctrl+R` |
+| look inside the folder / go up one folder / back to the list | `→` / `←` / `Ctrl+G` or `Ctrl+T` |
 | scroll the preview | `Shift+PgUp` / `Shift+PgDn`, or the wheel |
 
 Selected rows stay when you search something else, so files and folders from different places can be
@@ -61,6 +62,16 @@ Press `Ctrl+X`, then one letter, for the rest:
 
 The mouse works too: click, double click = Enter, wheel, the tabs, the places and the hints at the bottom.
 Programs (`.exe`, `.msi`, `.lnk`…) are never started, only shown in Explorer.
+
+## Commands you typed before
+
+`Ctrl+R` lists the commands from the history file of PowerShell, the newest first and each one once. What
+is already on the command line is searched at once. `Enter` puts the command there without running it, so
+you can still change it; `Ctrl+C` copies it. The right side shows the whole command, also when it has
+several lines.
+
+The words can be in any order: `main push` finds `git push origin main`. vefind only reads the history
+file and keeps no copy. In Claude, `Ctrl+R` stays the key of Claude.
 
 ## Hidden and git-ignored names
 
@@ -109,7 +120,7 @@ the rest.
 irm https://raw.githubusercontent.com/VegetaAlpha/VeFind/main/install.ps1 | iex
 ```
 
-Then open a new PowerShell and press `Ctrl+T` or `Ctrl+G`. The same line updates vefind later.
+Then open a new PowerShell and press `Ctrl+T`, `Ctrl+G` or `Ctrl+R`. The same line updates vefind later.
 
 It downloads the newest release, checks its checksum, puts `vefind.exe` in
 `%LOCALAPPDATA%\Programs\vefind`, writes the files in `%APPDATA%\vefind` and adds one line to your
@@ -183,6 +194,7 @@ Everything else is in `%APPDATA%\vefind\config.toml`: the folders to search, nam
 | `index.rs`, `column.rs`, `fold.rs` | the list of names and its file; the form names are compared in |
 | `lists.rs` | which list to use, and the process that brings it up to date |
 | `search.rs` | finds and orders the results |
+| `history.rs` | the commands typed in PowerShell |
 | `app.rs`, `ui.rs` | what each key does; draws the screen |
 | `preview.rs`, `highlight.rs` | the right side |
 | `keys.rs`, `config.rs`, `recent.rs` | keys; `config.toml`; what was picked before |

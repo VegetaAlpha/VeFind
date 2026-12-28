@@ -6,6 +6,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 pub enum Action {
     Files,
     Folders,
+    History,
     Place,
     Menu,
     Accept,
@@ -15,7 +16,6 @@ pub enum Action {
     Copy,
     Into,
     Back,
-    Start,
     Mark,
     MarkUp,
     ShowAll,
@@ -37,6 +37,7 @@ pub enum Action {
 pub const ACTIONS: [(Action, &str, &str, &str); 27] = [
     (Action::Files, "files", "ctrl-t", "Find a file"),
     (Action::Folders, "folders", "ctrl-g", "Find a folder"),
+    (Action::History, "history", "ctrl-r", "Find a command typed before"),
     (Action::Place, "place", "ctrl-d", "Search the next place: only here, then each drive"),
     (Action::Menu, "menu", "ctrl-x", "More: then one letter"),
     (Action::Accept, "accept", "enter", "Go to the folder / put the file path on the command line"),
@@ -48,7 +49,6 @@ pub const ACTIONS: [(Action, &str, &str, &str); 27] = [
     (Action::MarkUp, "mark-up", "shift-tab", "Select this row and go up"),
     (Action::Into, "into", "right", "Look inside the folder"),
     (Action::Back, "back", "left", "Up to the parent folder"),
-    (Action::Start, "start", "ctrl-r", "Back to the full list"),
     (Action::ShowAll, "show-all", "menu h", "Show / hide hidden and git-ignored names"),
     (Action::Preview, "preview", "menu v", "Show / hide the preview"),
     (Action::Rescan, "rescan", "menu r", "Read the disk again"),
@@ -64,8 +64,9 @@ pub const ACTIONS: [(Action, &str, &str, &str); 27] = [
     (Action::Quit, "quit", "esc", "Unselect all, then close"),
 ];
 
-/// Keys that also work in PowerShell and Claude. The name in the config is the word after `vefind`, too.
-pub const LAUNCH: [Action; 2] = [Action::Files, Action::Folders];
+/// Keys that also work in PowerShell; files and folders in Claude too. The name in the config is the
+/// word after `vefind`, too.
+pub const LAUNCH: [Action; 3] = [Action::Files, Action::Folders, Action::History];
 
 impl Action {
     pub fn is_launch(self) -> bool {

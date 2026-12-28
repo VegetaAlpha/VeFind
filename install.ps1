@@ -73,7 +73,7 @@
         Write-Host "  $load"
     }
 
-    Write-Host "$(& $exe --version) is installed. Open a new PowerShell, then press Ctrl+T or Ctrl+G." -ForegroundColor Green
+    Write-Host "$(& $exe --version) is installed. Open a new PowerShell, then press Ctrl+T, Ctrl+G or Ctrl+R." -ForegroundColor Green
     if ((Get-ExecutionPolicy) -in 'Restricted', 'AllSigned') {
         Write-Host 'PowerShell does not run your profile yet. Allow it once with:' -ForegroundColor Yellow
         Write-Host '  Set-ExecutionPolicy -Scope CurrentUser RemoteSigned' -ForegroundColor Yellow
