@@ -137,13 +137,16 @@ fn draw_tabs(f: &mut Frame, app: &mut App, r: Rect) {
     let search = "Search ";
     let place_key = app.cfg.label(Action::Place);
     let hidden = "Hidden";
+    let hidden_key = format!("{} ", app.cfg.label(Action::ShowAll));
 
     let width = usize::from(r.width);
     let places_w = names.iter().map(|n| n.len() + 2).sum::<usize>() + hidden.len() + 4;
     let tabs_w: usize = tabs.iter().map(|(a, name, _)| name.len() + app.cfg.label(*a).width() + 4).sum();
     let with_name = tabs_w + places_w + app_name.len() < width;
     let head_w = search.len() + place_key.width() + 1;
-    let with_head = with_name && tabs_w + places_w + app_name.len() + 1 + head_w < width;
+    let with_head_w = tabs_w + places_w + app_name.len() + 1 + head_w;
+    let with_head = with_name && with_head_w < width;
+    let with_hidden_key = with_head && hidden_key.len() > 1 && with_head_w + hidden_key.width() < width;
 
     let mut x = r.x;
     if with_name || tabs_w + places_w > width {
@@ -153,7 +156,7 @@ fn draw_tabs(f: &mut Frame, app: &mut App, r: Rect) {
         let key = Span::styled(format!("{} ", app.cfg.label(action)), if on { st(INK).bg(GREEN) } else { st(BLUE) });
         x = button(f, app, x, r, vec![tab(name.into(), on), key], Click::Do(action)) + 1;
     }
-    let needed = places_w + if with_head { head_w } else { 0 };
+    let needed = places_w + if with_head { head_w } else { 0 } + if with_hidden_key { hidden_key.width() } else { 0 };
     let Some(start) = r.right().checked_sub(needed as u16).filter(|s| *s + 1 >= x) else { return };
     x = start;
     if with_head {
@@ -166,7 +169,11 @@ fn draw_tabs(f: &mut Frame, app: &mut App, r: Rect) {
         x = button(f, app, x, r, vec![label], Click::Place(i));
     }
     let label = if app.found_on == Some(Elsewhere::Hidden) { found_tab(hidden.into()) } else { tab(hidden.into(), app.show_all) };
-    button(f, app, x + 1, r, vec![label], Click::Do(Action::ShowAll));
+    let mut spans = vec![label];
+    if with_hidden_key {
+        spans.push(Span::styled(hidden_key, if app.show_all { st(INK).bg(GREEN) } else { st(BLUE) }));
+    }
+    button(f, app, x + 1, r, spans, Click::Do(Action::ShowAll));
 }
 
 fn draw_input(f: &mut Frame, app: &mut App, r: Rect) {
@@ -231,7 +238,7 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
         let text = if app.is_loading() { "Reading the disk…".into() } else { format!("Nothing found{}", app.also_searched()) };
         put(f, inner.x + 1, inner.y, inner.width, vec![Span::styled(text, st(DIM))]);
         if app.inside.is_none() && app.place != Place::Everywhere {
-            let hint = vec![Span::styled(app.cfg.label(Action::Place), st(BLUE)), Span::styled(" look in the next place", st(FAINT))];
+            let hint = vec![Span::styled(app.cfg.label(Action::Place), st(BLUE)), Span::styled(" look everywhere", st(FAINT))];
             put(f, inner.x + 1, inner.y + 1, inner.width, hint);
         }
         return;
@@ -324,6 +331,7 @@ fn draw_keybar(f: &mut Frame, app: &mut App, r: Rect) {
         return;
     }
     let other = other_way(app);
+    let place = app.place_name(&app.other_place());
     let selected = app.marks.len();
     let enter = if app.goes_there() { "go there" } else if selected > 1 { "insert paths" } else { "insert path" };
     let open = [(Action::Open, "open"), (Action::OpenOther, other.as_str())];
@@ -339,9 +347,9 @@ fn draw_keybar(f: &mut Frame, app: &mut App, r: Rect) {
         if !item.is_file() {
             hints.push((Action::Into, "look inside"));
         }
-        hints.extend([(Action::Back, "up"), (Action::Place, "next place")]);
+        hints.extend([(Action::Back, "up"), (Action::Place, place.as_str())]);
     } else {
-        hints.extend([(Action::Place, "next place"), (Action::ClearQuery, "clear"), (Action::Quit, "close")]);
+        hints.extend([(Action::Place, place.as_str()), (Action::ClearQuery, "clear"), (Action::Quit, "close")]);
     }
     if app.inside.is_some() {
         hints.insert(0, (if app.files { Action::Files } else { Action::Folders }, "back to the list"));

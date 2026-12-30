@@ -526,7 +526,7 @@ impl App {
         self.drives.iter().find(|d| d.letter.eq_ignore_ascii_case(&letter)).map(|d| Place::Drive(d.path.clone()))
     }
 
-    /// In the order of the key for the next place.
+    /// In the order at the top right.
     pub fn places(&self) -> Vec<Place> {
         let drives = self.drives.iter().map(|d| Place::Drive(d.path.clone()));
         [Place::Everywhere, Place::OnlyHere].into_iter().chain(drives).collect()
@@ -541,11 +541,9 @@ impl App {
         }
     }
 
-    /// The place after this one, or before it; the words stay.
-    fn next_place(&mut self) {
-        let places = self.places();
-        let now = places.iter().position(|p| *p == self.place).unwrap_or(0);
-        self.go_to(places[(now + 1) % places.len()].clone());
+    /// Where the key for the place goes: only here and back; from a drive to everywhere.
+    pub fn other_place(&self) -> Place {
+        if self.place == Place::Everywhere { Place::OnlyHere } else { Place::Everywhere }
     }
 
     fn go_to(&mut self, place: Place) {
@@ -595,7 +593,7 @@ impl App {
             Action::Folders => self.show(false),
             Action::Quit if !self.marks.is_empty() => self.marks.clear(),
             Action::Quit => self.outcome = Some(Outcome::Nothing),
-            Action::Place => self.next_place(),
+            Action::Place => self.go_to(self.other_place()),
             Action::Menu => self.page = Some(Page::Menu),
             Action::Accept => self.accept(false),
             Action::Insert => self.accept(true),
@@ -910,17 +908,21 @@ mod tests {
     }
 
     #[test]
-    fn one_key_goes_through_the_places_and_keeps_the_words() {
+    fn one_key_switches_the_place_and_one_the_hidden_names() {
         let mut app = app();
-        let drive = Place::Drive(small_folder());
         app.drives = vec![Drive { path: small_folder(), letter: 'M' }];
         app.ask("rocket".into());
-        let press = |app: &mut App| {
-            press_key(app, "ctrl-d");
-            (app.place.clone(), app.input.clone())
+        let press = |app: &mut App, key: &str| {
+            press_key(app, key);
+            assert_eq!(app.input, "rocket");
+            (app.place.clone(), app.show_all)
         };
-        let at = |place: &Place| (place.clone(), "rocket".to_string());
-        assert_eq!([(); 3].map(|()| press(&mut app)), [at(&Place::OnlyHere), at(&drive), at(&Place::Everywhere)]);
+        assert_eq!(press(&mut app, "ctrl-d"), (Place::OnlyHere, false));
+        assert_eq!(press(&mut app, "ctrl-a"), (Place::OnlyHere, true));
+        assert_eq!(press(&mut app, "ctrl-d"), (Place::Everywhere, true));
+        assert_eq!(press(&mut app, "ctrl-a"), (Place::Everywhere, false));
+        app.go_to(Place::Drive(small_folder()));
+        assert_eq!(press(&mut app, "ctrl-d"), (Place::Everywhere, false), "from a drive it goes back");
     }
 
     #[test]

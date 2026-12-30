@@ -19,10 +19,12 @@ you change the place.
 
 | Press or type | Searches |
 |---|---|
-| `Ctrl+D`, or click a place | the next place, or that one |
-| `m: rocket` | only drive M |
+| `Ctrl+D` | only the current folder and everything below it; again: everywhere |
+| `m: rocket`, or click `M:` | only drive M; `Ctrl+D` goes back to everywhere |
 | `.\ main` | only the current folder and everything below it |
 | `Backspace` in the empty box | everywhere again |
+
+`Ctrl+A` adds [hidden and git-ignored names](#hidden-and-git-ignored-names) in any of these places.
 
 Often you don't need any of this. When no name matches, vefind looks further by itself and says where it
 found the name:
@@ -55,7 +57,6 @@ Press `Ctrl+X`, then one letter, for the rest:
 
 | Letter | Does |
 |---|---|
-| `H` | show or hide hidden and git-ignored names |
 | `V` | show or hide the preview |
 | `R` | read the disk again |
 | `K` | change keys |
@@ -79,8 +80,8 @@ file and keeps no copy. In Claude, `Ctrl+R` stays the key of Claude.
 ## Hidden and git-ignored names
 
 They are left out of the normal list, and so is `node_modules` (`skip` in the config). When no other name
-matches they are searched anyway, see above. To list all of them, click `Hidden` at the top or press
-`Ctrl+X`, then `H`. Only what is inside `.git` never shows.
+matches they are searched anyway, see above. To list all of them, press `Ctrl+A` or click
+`Hidden` at the top; again hides them. Only what is inside `.git` never shows.
 
 They have a list of their own, which is about eight times as big as the normal one. vefind reads it once in
 the background. A search that finds nothing reads it again only when it is older than an hour;

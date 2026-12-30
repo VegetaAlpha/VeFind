@@ -13,7 +13,7 @@ const DEFAULT: &str = "\
 # Use 'single quotes', so \\ stays as it is.
 roots = ['~', 'C:\\projects']
 
-# Folder names that are always left out (Ctrl+X H shows them).
+# Folder names that are always left out (Ctrl+A shows them).
 skip = ['node_modules']
 
 # Program for \"open in the editor\".
@@ -162,6 +162,6 @@ mod tests {
         let no = |a, k| c.refuse(a, Chord::parse(k).unwrap()).is_some();
         assert!(no(Action::Files, "a") && no(Action::Files, "enter") && no(Action::Files, "ctrl-g") && no(Action::Files, "menu f"));
         assert!(!no(Action::Files, "ctrl-p") && !no(Action::Files, "esc f") && !no(Action::Files, "alt-c"));
-        assert!(no(Action::Rescan, "menu h") && !no(Action::Rescan, "menu x") && !no(Action::Rescan, "ctrl-e") && no(Action::Menu, "menu x"));
+        assert!(no(Action::Rescan, "menu k") && !no(Action::Rescan, "menu x") && !no(Action::Rescan, "ctrl-e") && no(Action::Menu, "menu x"));
     }
 }
